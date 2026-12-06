@@ -1,0 +1,40 @@
+# Copy to alertmanager.yml (ignored by git) and fill in the mail server and Telegram bot. Until then this example is
+# used and the alerts are only visible at http://localhost:9093.
+#   Telegram: talk to @BotFather → /newbot → token; add the bot to the team group; chat id from
+#   https://api.telegram.org/bot<token>/getUpdates (group ids start with -100).
+global:
+  smtp_smarthost: smtp.example.org:587
+  smtp_from: CivicPulse alerts <alerts@example.org>
+  smtp_auth_username: alerts@example.org
+  smtp_auth_password: change-me
+  smtp_require_tls: true
+
+route:
+  receiver: team
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: team-urgent
+      repeat_interval: 1h
+
+receivers:
+  - name: team
+    email_configs:
+      - to: civicpulse-team@example.org
+        send_resolved: true
+  - name: team-urgent
+    email_configs:
+      - to: civicpulse-team@example.org
+        send_resolved: true
+    telegram_configs:
+      - bot_token: "123456789:replace-with-the-bot-token"
+        chat_id: -1001234567890
+        send_resolved: true
+
+# while the site is down, do not also send every warning it causes
+inhibit_rules:
+  - source_matchers: ['alertname="SiteDown"']
+    target_matchers: ['severity="warning"']

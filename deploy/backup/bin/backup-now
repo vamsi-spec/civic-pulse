@@ -1,0 +1,3 @@
+#!/bin/bash
+# Run the nightly backup now, with the test restore: backup-now
+exec /usr/local/bin/backup-nightly --check

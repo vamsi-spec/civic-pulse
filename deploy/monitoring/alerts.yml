@@ -1,0 +1,197 @@
+# Alert rules (phase P8). Severity critical = email + Telegram, repeated hourly; warning = email, repeated every 4 h.
+# Each alert names the runbook to follow (docs/runbooks/).
+groups:
+  - name: availability
+    rules:
+      - alert: SiteDown
+        expr: probe_success{job=~"uptime|uptime-public"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} is not answering"
+          description: "The uptime check has failed for 2 minutes. Runbook: docs/runbooks/incident.md"
+      - alert: ApiMetricsMissing
+        expr: up{job="civicpulse"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Prometheus cannot read the API's metrics"
+          description: "The backend is down or METRICS_TOKEN does not match deploy/monitoring/metrics_token."
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(civicpulse_http_requests_total{code="5xx"}[5m]))
+            / clamp_min(sum(rate(civicpulse_http_requests_total[5m])), 0.001) > 0.05
+          and sum(rate(civicpulse_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "More than 5% of API requests are failing"
+          description: "Server errors are {{ $value | humanizePercentage }} of requests. Check the error reports and the backend logs in Grafana."
+      - alert: SlowResponses
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(civicpulse_http_request_duration_seconds_bucket{group!~"admin|unmatched|demo|reports|imports|import|ml|simulation"}[10m]))) > 0.5
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "API p95 response time is above 500 ms"
+          description: "p95 is {{ $value | humanizeDuration }} (service level: below 500 ms)."
+      - alert: CertificateExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "HTTPS certificate expires in {{ $value | humanize }} days"
+          description: "Automatic renewal has not worked. Runbook: deploy/README.md (certificate)."
+
+  - name: jobs
+    rules:
+      - alert: JobsNotRunning
+        expr: time() - civicpulse_job_last_run_timestamp_seconds{job="outbox"} > 600
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Background jobs have stopped"
+          description: "The outbox job (every minute) has not run for 10 minutes: the beat or worker container is down."
+      - alert: QueueBacklog
+        expr: civicpulse_queue_length > 50
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} tasks are waiting in the job queue"
+          description: "Workers cannot keep up or are stuck. Restart the worker; raise CELERY_CONCURRENCY if it repeats."
+      - alert: JobFailed
+        expr: civicpulse_job_ok == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Background job {{ $labels.job }} failed"
+          description: "See /api/health/jobs/ and the worker logs in Grafana."
+      - alert: AuditChainBroken
+        expr: civicpulse_audit_chain_ok == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The audit log integrity check failed"
+          description: "A row of the audit log was changed or removed. Treat as a security incident: docs/security/incident-response.md"
+      - alert: SmsBacklog
+        expr: civicpulse_outbox_oldest_due_seconds > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "SMS and email messages have waited more than 15 minutes"
+          description: "The SMS gateway or mail server is refusing messages. See the Outbox admin page."
+      - alert: PrivacyRequestOverdue
+        expr: civicpulse_privacy_requests_overdue > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} data-rights request(s) past the 90-day deadline"
+          description: "DPDP Rules: answer from the Privacy requests admin page."
+
+  - name: server
+    rules:
+      - alert: DiskAlmostFull
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"}) > 80
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | humanize }}% full"
+          description: "Remove old images (docker image prune) or add space before it reaches 100%."
+      - alert: DiskNearlyFull
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{fstype=~"ext4|xfs|btrfs"} / node_filesystem_size_bytes{fstype=~"ext4|xfs|btrfs"}) > 90
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | humanize }}% full"
+          description: "The database stops when the disk is full. Act now."
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 10% of memory is free"
+          description: "Check which container grew (docker stats)."
+      - alert: LogStoreDown
+        expr: up{job="monitoring", instance="loki:3100"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Loki is down: logs are not being kept"
+          description: "CERT-In requires 180 days of logs. Restart loki."
+
+  - name: backups
+    rules:
+      - alert: BackupFailed
+        expr: civicpulse_backup_ok == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Backup step {{ $labels.kind }} failed"
+          description: "docker compose exec backup backup-status; logs: Grafana, service=backup, level=error. Runbook: deploy/backup/README.md"
+      - alert: BackupMissing
+        expr: time() - civicpulse_backup_last_success_timestamp_seconds{kind=~"dump|base|offsite|media"} > 26 * 3600
+        labels: {severity: critical}
+        annotations:
+          summary: "No successful {{ $labels.kind }} backup for more than 26 hours"
+          description: "The nightly backup did not run or did not finish. Run backup-now and check backup-status."
+      - alert: WalShippingStopped
+        expr: time() - civicpulse_backup_last_success_timestamp_seconds{kind="wal"} > 1800
+        labels: {severity: critical}
+        annotations:
+          summary: "WAL files have not been shipped for 30 minutes"
+          description: "Point-in-time restore would lose more than 15 minutes. Check the backup container."
+      - alert: RestoreCheckOverdue
+        expr: time() - civicpulse_backup_last_success_timestamp_seconds{kind="restore_check"} > 8 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The weekly test restore has not succeeded for 8 days"
+          description: "Run backup-now (it includes the test restore) and read its log."
+      - alert: BackupsNotRunning
+        expr: absent(civicpulse_backup_last_run_timestamp_seconds{kind="wal"})
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "No backup metrics: the backup container is not running"
+          description: "Start it: docker compose -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.backup.yml up -d"
+
+  - name: sign-in
+    rules:
+      - alert: CredentialStuffing
+        expr: sum(rate(civicpulse_auth_events_total{event="login_fail"}[10m])) * 60 > 30
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value | humanize }} failed sign-ins per minute"
+          description: "Far above normal: someone is trying passwords. The limits slow them down; check the IPs in Grafana (logger=civicpulse.security) and block them at the firewall."
+      - alert: AddressesBlocked
+        expr: increase(civicpulse_auth_events_total{event="ip_blocked"}[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "An address was blocked after 100 failed sign-ins"
+          description: "Look at the logs for the address; block it at the firewall if it continues."
+      - alert: AccountsLocked
+        expr: increase(civicpulse_auth_events_total{event="locked"}[1h]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanize }} accounts locked in the last hour"
+          description: "Several staff accounts are under attack. Check the audit log (Account locked)."
+      - alert: BreakGlassUsed
+        expr: increase(civicpulse_auth_events_total{event="break_glass_used"}[1h]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The sealed emergency administrator account was used"
+          description: "If this was not a planned emergency, follow docs/security/incident-response.md and rotate it (create_break_glass)."
+      - alert: RecoveryCodeUsed
+        expr: increase(civicpulse_auth_events_total{event="recovery_code_used"}[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Someone signed in with a recovery code"
+          description: "Usually a lost phone. Check with the person (audit log: Signed in, With a recovery code)."
+      - alert: SmsBudgetHigh
+        expr: civicpulse_sms_budget_used / civicpulse_sms_budget_limit > 0.8
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of today's sign-in texts used"
+          description: "Unusual: possible SMS pumping. At 100% citizens cannot get codes until midnight. Raise SMS_DAILY_LIMIT only if the demand is real."

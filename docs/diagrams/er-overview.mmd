@@ -1,0 +1,74 @@
+erDiagram
+  Department ||--o{ Category : has
+  Department ||--o{ User : "staff in"
+  User }o--o{ Ward : "officer covers"
+  Ward ||--o{ Complaint : contains
+  Category ||--o{ Complaint : classifies
+  User |o--o{ Complaint : "reports (citizen)"
+  User |o--o{ Complaint : "works on (field)"
+  IssueGroup |o--o{ Complaint : groups
+  Complaint |o--o{ Complaint : "duplicate_of / recurrence_of"
+  Complaint ||--o{ StatusEvent : "timeline"
+  Complaint ||--o{ Evidence : "repair proof"
+  Complaint |o--o{ Alert : raises
+  Complaint ||--o{ DuplicateCandidate : "pair (a, b)"
+  Complaint ||--o{ RecurrenceLink : "earlier / later"
+  HotspotRun ||--o{ Hotspot : finds
+  Hotspot }o--o{ Complaint : members
+  ImportBatch ||--o{ ImportRow : rows
+  ImportRow |o--o| Complaint : creates
+  User |o--o{ AuditLog : "acts in"
+
+  Complaint {
+    string code UK "CP-AP-00001"
+    string status "Open … Closed"
+    float lat
+    float lng
+    datetime created_at
+    datetime due_at "created + SLA"
+    float priority_score "0–100"
+    string priority "band"
+    bool is_safety
+    bool is_overdue
+  }
+  Category {
+    string code PK
+    float severity "0–1"
+    int sla_hours
+    bool is_safety
+  }
+  Ward {
+    int number PK
+    int population
+    int density
+    json boundary "GeoJSON"
+  }
+  User {
+    string email UK
+    string role "6 roles"
+    string staff_code
+  }
+  Evidence {
+    string code UK
+    float distance_from_complaint_m
+    bool location_ok
+    bool time_order_ok
+    string status "Pending Review …"
+  }
+  Alert {
+    string code UK
+    string type "Safety · Overdue · Cluster"
+    string status
+  }
+  ModelVersion {
+    string kind "forecast · classifier · sla_risk"
+    json metrics
+  }
+  ForecastRun {
+    json payload
+    bool is_current
+  }
+  SystemConfig {
+    string key UK
+    json data "weights, thresholds"
+  }

@@ -1,0 +1,18 @@
+#!/bin/bash
+# What is backed up, here and off-site.
+. /usr/local/lib/backup/common.sh
+echo "== last runs (time, ok, size)"
+for f in "$STATE"/*; do [ -f "$f" ] || continue
+  read -r run ok size success < "$f"
+  printf '  %-14s last run %s  %s  size %s  last success %s\n' "$(basename "$f")" "$(date -d @"$run" '+%d %b %H:%M')" \
+    "$([ "$ok" = 1 ] && echo OK || echo FAILED)" "$size" "$([ "$success" -gt 0 ] && date -d @"$success" '+%d %b %H:%M' || echo never)"
+done
+echo "== on this server"
+for d in daily weekly base; do echo "  $d:"; ls -1t "$BACKUPS/$d" 2>/dev/null | head -n 10 | sed 's/^/    /'; done
+echo "  wal: $(ls -1 "$BACKUPS/wal" | wc -l) files, newest $(ls -1t "$BACKUPS/wal" | head -n 1)"
+du -sh "$BACKUPS" "$WAL_SRC" 2>/dev/null | sed 's/^/  /'
+if offsite_on 2>/dev/null; then
+  echo "== off-site ($OFFSITE)"
+  rclone lsf "$OFFSITE/db/daily" 2>/dev/null | sort | tail -n 5 | sed 's/^/  daily: /'
+  rclone size "$OFFSITE" 2>/dev/null | sed 's/^/  /'
+fi

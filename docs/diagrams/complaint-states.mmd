@@ -1,0 +1,16 @@
+stateDiagram-v2
+  [*] --> Open: citizen / officer submits
+  Open --> Assigned: officer assigns field staff
+  Open --> Merged: duplicate confirmed
+  Assigned --> InProgress: field staff starts
+  Assigned --> Merged
+  InProgress --> Resolved: before/after evidence uploaded
+  Resolved --> Closed: reviewer approves evidence
+  Resolved --> Reopened: reviewer rejects
+  Resolved --> InProgress: more evidence requested
+  Closed --> Reopened: problem returns
+  Reopened --> Assigned
+  Reopened --> InProgress
+  Closed --> [*]
+  Merged --> [*]
+  InProgress: In Progress

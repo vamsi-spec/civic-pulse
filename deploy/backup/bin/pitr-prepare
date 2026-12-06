@@ -1,0 +1,64 @@
+#!/bin/bash
+# Point-in-time restore (phase P8): fills an EMPTY database data folder (mounted at /restore-target) with the
+# newest base backup taken before the chosen time, plus the WAL files needed to replay up to that time.
+# PostgreSQL then replays them when it starts. See docs/runbooks/restore.md.
+#   pitr-prepare --until "2026-12-05 14:30:00" --from offsite|local [--wipe]
+. /usr/local/lib/backup/common.sh
+
+until="" from=local wipe=0 target="${RESTORE_TARGET:-/restore-target}"
+while [ $# -gt 0 ]; do case "$1" in
+  --until) until=$2; shift 2 ;; --from) from=$2; shift 2 ;; --wipe) wipe=1; shift ;;
+  *) die "unknown option $1" ;; esac; done
+[ -n "$until" ] || die "give --until \"YYYY-MM-DD HH:MM:SS\" (India time)"
+until_epoch=$(date -d "$until" +%s) || die "cannot read the time $until"
+until_iso=$(date -d "@$until_epoch" '+%Y-%m-%d %H:%M:%S%z')
+[ -d "$target" ] || die "mount the empty data volume at $target"
+if [ -n "$(ls -A "$target" 2>/dev/null)" ]; then
+  [ $wipe = 1 ] || die "$target is not empty. Add --wipe to delete its contents (the database there is lost)."
+  log warning "wiping $target"; find "$target" -mindepth 1 -delete
+fi
+
+list_base() { if [ "$from" = offsite ]; then rclone lsf "$OFFSITE/db/base"; else ls -1 "$BACKUPS/base"; fi; }
+get() {  # get <dir> <file> <dest>
+  if [ "$from" = offsite ]; then rclone copyto "$OFFSITE/db/$1/$2" "$3" --log-level ERROR
+  elif [ "$1" = wal ]; then cp "$BACKUPS/wal/$2" "$3"; else cp "$BACKUPS/$1/$2" "$3"; fi
+}
+
+# newest base backup started before the target time (names: base_YYYY-MM-DD_HHMM.tar.age)
+base=""
+for f in $(list_base | grep '^base_.*\.tar\.age$' | sort); do
+  ts=${f#base_}; ts=${ts%.tar.age}; day=${ts%_*}; hm=${ts#*_}
+  e=$(date -d "$day ${hm:0:2}:${hm:2:2}" +%s) || continue
+  [ "$e" -lt "$until_epoch" ] && base=$f
+done
+[ -n "$base" ] || die "no base backup older than $until_iso"
+log info "using base backup" file "$base" until "$until_iso"
+
+work=$(mktemp -d /tmp/pitr.XXXXXX); trap 'rm -rf "$work"' EXIT
+get base "$base" "$work/base.age" || die "cannot fetch $base"
+decrypt "$work/base.age" "$work/base.tar" || die "cannot decrypt $base"
+mkdir -p "$work/b" && tar -C "$work/b" -xf "$work/base.tar" && rm -f "$work/base.age" "$work/base.tar"
+tar -C "$target" -xzf "$work/b/base.tar.gz" || die "cannot unpack base.tar.gz"
+mkdir -p "$target/pg_wal" && tar -C "$target/pg_wal" -xzf "$work/b/pg_wal.tar.gz" || die "cannot unpack pg_wal.tar.gz"
+rm -rf "$work/b"
+
+# WAL archive: decrypt every file into the data folder (PostgreSQL asks for the ones it needs)
+mkdir -p "$target/restore_wal"
+if [ "$from" = offsite ]; then
+  rclone copy "$OFFSITE/wal" "$work/wal" --log-level ERROR || die "cannot fetch WAL"; src="$work/wal"
+else src="$BACKUPS/wal"; fi
+n=0
+for f in "$src"/*.age; do [ -f "$f" ] || continue
+  decrypt "$f" "$target/restore_wal/$(basename "${f%.age}")" || die "cannot decrypt $f"; n=$((n + 1)); done
+log info "WAL files ready" files "$n"
+
+cat >> "$target/postgresql.auto.conf" <<CONF
+# point-in-time restore prepared $(date '+%Y-%m-%d %H:%M') by pitr-prepare
+restore_command = 'gunzip -c ${RESTORED_PGDATA:-/var/lib/postgresql/data}/restore_wal/%f.gz > %p'
+recovery_target_time = '$until_iso'
+recovery_target_action = 'promote'
+CONF
+touch "$target/recovery.signal"
+[ "$(id -u)" = 0 ] && chown -R 70:70 "$target"   # postgres user in the Alpine image
+chmod 700 "$target"
+log info "data folder ready: start the db service; it replays to $until_iso and opens the database"

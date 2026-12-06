@@ -1,0 +1,38 @@
+{
+  "name": "civicpulse-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:live": "vite --mode live",
+    "build": "vite build",
+    "build:prod": "vite build --mode prod",
+    "preview": "vite preview",
+    "preview:live": "vite build --mode live && vite preview --port 4173",
+    "import-wards": "node scripts/import-wards.mjs",
+    "generate-data": "node scripts/import-wards.mjs && node scripts/generate-demo-data.mjs && node scripts/generate-placeholder-images.mjs && node scripts/assign-images.mjs && node scripts/export-dataset.mjs",
+    "download-images": "node scripts/download-images.mjs",
+    "assign-images": "node scripts/assign-images.mjs && node scripts/export-dataset.mjs",
+    "fetch-weather": "node scripts/fetch-weather.mjs",
+    "export-dataset": "node scripts/export-dataset.mjs",
+    "a11y": "node scripts/a11y-lint.mjs"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.460.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-leaflet": "^4.2.1",
+    "react-router-dom": "^6.28.0",
+    "recharts": "^2.13.3"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "axe-core": "^4.10.2",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
+    "vite": "^5.4.11"
+  }
+}

@@ -1,0 +1,8 @@
+# Build context for deploy/nginx/Dockerfile (the whole project); keep it small
+**/node_modules
+**/__pycache__
+.git
+backend
+civicpulse-frontend/dist
+deploy/certbot
+deploy/prod.env

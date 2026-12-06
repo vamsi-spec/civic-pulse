@@ -1,0 +1,93 @@
+#!/bin/bash
+# Nightly backup (phase P8): database dump, base backup for point-in-time restore, test restore on Sundays,
+# local pruning, off-site copy of the database files and the photos. Run by hand: backup-nightly [--check]
+. /usr/local/lib/backup/common.sh
+
+stamp=$(date +%Y-%m-%d_%H%M)
+weekday=$(date +%u)   # 7 = Sunday
+check=0; [ "$weekday" = 7 ] && check=1; [ "${1:-}" = "--check" ] && check=1
+work=$(mktemp -d "$BACKUPS/.work.XXXXXX"); trap 'rm -rf "$work"' EXIT
+failed=0
+started=$(date +%s)
+log info "nightly backup started" stamp "$stamp"
+
+# Restores the plain dump into a scratch database and compares a few tables with the live one.
+restore_check() {
+  local dump=$1 db=civicpulse_restore_check t live restored t0=$(date +%s)
+  psql -d postgres -qc "DROP DATABASE IF EXISTS $db" || return 1
+  createdb "$db" || return 1
+  if ! pg_restore --no-owner --no-privileges --exit-on-error -d "$db" "$dump" >"$work/restore.log" 2>&1; then
+    log error "test restore failed" detail "$(tail -n 3 "$work/restore.log" | tr '"\n' "' ")"
+    psql -d postgres -qc "DROP DATABASE IF EXISTS $db"; return 1
+  fi
+  for t in complaints_complaint accounts_user core_auditlog; do
+    live=$(psql -tAc "SELECT count(*) FROM $t")
+    restored=$(psql -d "$db" -tAc "SELECT count(*) FROM $t")
+    if [ -z "$restored" ] || [ "$restored" -gt "$live" ] || { [ "$live" -gt 0 ] && [ "$restored" -eq 0 ]; }; then
+      log error "test restore: $t has $restored rows, live has $live"
+      psql -d postgres -qc "DROP DATABASE IF EXISTS $db"; return 1
+    fi
+  done
+  psql -d postgres -qc "DROP DATABASE IF EXISTS $db"
+  log info "test restore ok" seconds "$(( $(date +%s) - t0 ))"
+  record restore_check 1 "$(( $(date +%s) - t0 ))"
+}
+
+# 1. logical dump (whole database incl. PostGIS); quickest to restore into staging or a new server
+dump="$BACKUPS/daily/civicpulse_$stamp.dump.age"
+if pg_dump -Fc -Z 6 -f "$work/db.dump" && pg_restore --list "$work/db.dump" >/dev/null; then
+  if [ "$check" = 1 ]; then restore_check "$work/db.dump" || { record restore_check 0; failed=1; }; fi
+  if encrypt "$work/db.dump" "$dump"; then
+    record dump 1 "$(size_of "$dump")"
+    log info "database dump written" file "$(basename "$dump")" bytes "$(size_of "$dump")"
+    [ "$weekday" = 7 ] && cp "$dump" "$BACKUPS/weekly/"
+  else record dump 0; failed=1; fi
+else
+  log error "pg_dump failed"; record dump 0; failed=1
+fi
+rm -f "$work/db.dump"
+
+# 2. base backup: the starting point for point-in-time restore with the WAL archive
+base="$BACKUPS/base/base_$stamp.tar.age"
+if pg_basebackup -D "$work/base" -Ft -z -X stream -c fast --label "civicpulse $stamp" \
+   && tar -C "$work/base" -cf "$work/base.tar" . && encrypt "$work/base.tar" "$base"; then
+  record base 1 "$(size_of "$base")"
+  log info "base backup written" file "$(basename "$base")" bytes "$(size_of "$base")"
+else
+  log error "base backup failed"; record base 0; failed=1
+fi
+rm -rf "$work/base" "$work/base.tar"
+
+# 3. keep the newest few locally
+prune() { ls -1t "$1"/*.age 2>/dev/null | tail -n +"$(( $2 + 1 ))" | xargs -r rm -f; }
+prune "$BACKUPS/daily" "$KEEP_DAILY"
+prune "$BACKUPS/weekly" "$KEEP_WEEKLY"
+prune "$BACKUPS/base" "$KEEP_BASE"
+
+# 4. off-site: database files (already encrypted) and the photos
+if ! offsite_on; then
+  record offsite 0   # a production server must have an off-site copy: this keeps the BackupFailed alert on
+fi
+if [ -n "$OFFSITE" ]; then
+  if rclone copy "$BACKUPS" "$OFFSITE/db" --include "/daily/**" --include "/weekly/**" --include "/base/**" \
+       --log-level ERROR \
+     && rclone delete "$OFFSITE/db" --min-age "${OFFSITE_DAYS}d" --log-level ERROR; then
+    record offsite 1
+    log info "off-site copy done" remote "$OFFSITE"
+  else
+    log error "off-site copy failed" remote "$OFFSITE"; record offsite 0; failed=1
+  fi
+  # photos: files removed here (retention, erasure) are moved aside off-site and deleted after OFFSITE_DAYS
+  if rclone sync "minio:$BUCKET" "$OFFSITE/media" --backup-dir "$OFFSITE/media-removed/$stamp" \
+       --max-delete "${BACKUP_MAX_MEDIA_DELETES:-1000}" --log-level ERROR \
+     && rclone delete "$OFFSITE/media-removed" --min-age "${OFFSITE_DAYS}d" --rmdirs --log-level ERROR; then
+    record media 1 "$(rclone size "minio:$BUCKET" --json 2>/dev/null | sed -n 's/.*"bytes":\([0-9]*\).*/\1/p')"
+    log info "photos copied off-site"
+  else
+    log error "photo copy failed"; record media 0; failed=1
+  fi
+fi
+
+log "$([ $failed = 0 ] && echo info || echo error)" "nightly backup finished" ok "$([ $failed = 0 ] && echo yes || echo no)" \
+  seconds "$(( $(date +%s) - started ))"
+exit $failed

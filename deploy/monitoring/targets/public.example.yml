@@ -1,0 +1,4 @@
+# Copy to targets/public.yml (ignored by git) and put the site's public health address. Leave the file out on a
+# laptop without a domain. Prometheus re-reads it by itself.
+- targets:
+    - https://civicpulse.example.org/api/health/

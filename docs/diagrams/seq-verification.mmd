@@ -1,0 +1,24 @@
+sequenceDiagram
+  autonumber
+  actor Wo as Ward officer
+  actor Fld as Field staff
+  actor Rev as Reviewer
+  participant API as Django API
+  participant DB as PostgreSQL
+  Wo->>API: POST /api/complaints/{code}/assign/ (staff)
+  API->>DB: status Assigned, StatusEvent, AuditLog
+  Fld->>API: GET /api/complaints/mine/
+  Fld->>API: POST /api/complaints/{code}/status/ (In Progress)
+  Fld->>API: POST /api/evidence/ (before + after photos)
+  API->>API: EXIF time and GPS, distance to complaint, time order
+  API->>DB: INSERT Evidence (Pending Review), status → Resolved
+  Rev->>API: GET /api/evidence/?status=Pending Review (own department)
+  Rev->>API: POST /api/evidence/{code}/decision/
+  alt Approved
+    API->>DB: Evidence Approved, complaint Closed
+  else Reopened
+    API->>DB: Evidence Reopened, complaint Reopened (back to field staff)
+  else More evidence requested
+    API->>DB: complaint back to In Progress
+  end
+  API->>DB: StatusEvent + AuditLog for every change

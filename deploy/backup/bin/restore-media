@@ -1,0 +1,9 @@
+#!/bin/bash
+# Copy the photos back from the off-site copy into this stack's MinIO bucket (phase P8).
+#   restore-media            (adds missing files; existing ones are kept)
+. /usr/local/lib/backup/common.sh
+offsite_on || die "OFFSITE_REMOTE is not set"
+t0=$(date +%s)
+rclone mkdir "minio:$BUCKET" --log-level ERROR
+rclone copy "$OFFSITE/media" "minio:$BUCKET" --log-level ERROR --stats-one-line --stats 30s || die "photo restore failed"
+log info "photos restored" files "$(rclone lsf -R "minio:$BUCKET" --files-only | wc -l)" seconds "$(( $(date +%s) - t0 ))"

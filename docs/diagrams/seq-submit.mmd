@@ -1,0 +1,24 @@
+sequenceDiagram
+  autonumber
+  actor Cit as Citizen
+  participant UI as React app
+  participant API as Django API
+  participant Eng as Analytics engine
+  participant DB as PostgreSQL
+  Cit->>UI: Fill form, pin location, add photo
+  UI->>API: POST /api/ml/classify/ (description)
+  API-->>UI: suggested category + confidence
+  UI->>API: POST /api/complaints/ (multipart, JWT)
+  API->>API: check role + throttle, resize photo, read EXIF
+  API->>Eng: ward_for(lat, lng) · safety.match(text) · priority.score()
+  API->>DB: weather on that day, officer of the ward
+  API->>DB: INSERT Complaint + StatusEvent "Submitted" + AuditLog
+  opt safety category or keyword
+    API->>DB: INSERT Alert (Safety)
+  end
+  API->>Eng: duplicate score vs nearby recent complaints
+  API->>DB: INSERT DuplicateCandidate (if score ≥ 0.40)
+  API->>Eng: repeat of a recently closed complaint?
+  API->>DB: INSERT RecurrenceLink (if found)
+  API-->>UI: 201 complaint JSON (code, ward, due time, priority)
+  UI-->>Cit: Tracking number CP-AP-xxxxx

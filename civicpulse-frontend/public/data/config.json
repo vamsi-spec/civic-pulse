@@ -1,0 +1,1 @@
+{"weights":{"severity":0.3,"overdue":0.25,"recurrence":0.15,"population":0.15,"reports":0.15},"dbscan":{"epsM":150,"minSamples":5},"duplicate":{"maxDistanceM":60,"maxHours":120,"minTextSim":0.3},"recurrence":{"radiusM":100,"windowsDays":[7,30,90]}}

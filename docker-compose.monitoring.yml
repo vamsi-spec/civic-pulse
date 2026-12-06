@@ -1,0 +1,165 @@
+# CivicPulse monitoring (production phase P8). Runs beside the production stack, in the same project and network:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d
+# Grafana http://localhost:3000 · Prometheus http://localhost:9090 · Alertmanager http://localhost:9093
+# (published on 127.0.0.1 only; from another computer use an SSH tunnel: ssh -L 3000:localhost:3000 user@server)
+# Error reports (optional, self-hosted GlitchTip): add --profile errors; it answers on http://localhost:8001
+# Set-up and alert channels: deploy/monitoring/README.md
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  prometheus:
+    logging: *logging
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/civicpulse/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    volumes:
+      - ./deploy/monitoring:/etc/civicpulse:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    logging: *logging
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    # uses deploy/monitoring/alertmanager.yml once you create it, the example until then
+    entrypoint: >
+      sh -c 'f=/etc/civicpulse/alertmanager.yml; [ -f "$$f" ] || f=/etc/civicpulse/alertmanager.example.yml;
+             exec /bin/alertmanager --config.file="$$f" --storage.path=/alertmanager'
+    volumes:
+      - ./deploy/monitoring:/etc/civicpulse:ro
+      - amdata:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  # Logs: kept 180 days (CERT-In). Runs as root so it can write its named volume on any host.
+  loki:
+    logging: *logging
+    image: grafana/loki:3.5.0
+    restart: unless-stopped
+    user: "0"
+    command: -config.file=/etc/civicpulse/loki.yml
+    volumes:
+      - ./deploy/monitoring:/etc/civicpulse:ro
+      - lokidata:/loki
+
+  # Reads every container's logs through the Docker socket (read-only) and sends them to Loki
+  alloy:
+    logging: *logging
+    image: grafana/alloy:v1.9.1
+    restart: unless-stopped
+    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/civicpulse/config.alloy
+    volumes:
+      - ./deploy/monitoring:/etc/civicpulse:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloydata:/var/lib/alloy/data
+    depends_on:
+      - loki
+
+  grafana:
+    logging: *logging
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    env_file: deploy/monitoring.env   # GF_SECURITY_ADMIN_PASSWORD (see deploy/monitoring.env.example)
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/civicpulse.json
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+
+  # Server disk, memory and CPU; also reads *.prom files the backup job writes into metrics_textfile
+  node-exporter:
+    logging: *logging
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+    volumes:
+      - /:/host:ro
+      - metrics_textfile:/textfile:ro
+
+  blackbox:
+    logging: *logging
+    image: prom/blackbox-exporter:v0.26.0
+    restart: unless-stopped
+    command: --config.file=/etc/civicpulse/blackbox.yml
+    volumes:
+      - ./deploy/monitoring:/etc/civicpulse:ro
+
+  # ---- optional: self-hosted error reports (Sentry-compatible), docker compose ... --profile errors up -d
+  glitchtip-db:
+    profiles: ["errors"]
+    logging: *logging
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: deploy/monitoring.env   # POSTGRES_PASSWORD for GlitchTip's own database
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_DB: glitchtip
+    volumes:
+      - glitchtipdb:/var/lib/postgresql/data
+
+  glitchtip-redis:
+    profiles: ["errors"]
+    logging: *logging
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  glitchtip-web: &glitchtip
+    profiles: ["errors"]
+    logging: *logging
+    image: glitchtip/glitchtip:latest   # pin the version you tested, once it works
+    restart: unless-stopped
+    env_file: deploy/monitoring.env   # SECRET_KEY, DATABASE_URL (see deploy/monitoring.env.example)
+    environment:
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      PORT: "8000"
+      GLITCHTIP_DOMAIN: http://localhost:8001
+      EMAIL_URL: consolemail://
+      ENABLE_USER_REGISTRATION: "false"
+      GLITCHTIP_MAX_EVENT_LIFE_DAYS: "90"
+    depends_on:
+      - glitchtip-db
+      - glitchtip-redis
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  glitchtip-worker:
+    <<: *glitchtip
+    command: ./bin/run-celery-with-beat.sh
+    ports: []
+
+  glitchtip-migrate:
+    <<: *glitchtip
+    restart: "no"
+    command: ./bin/run-migrate.sh
+    ports: []
+
+volumes:
+  promdata:
+  amdata:
+  lokidata:
+  alloydata:
+  grafanadata:
+  metrics_textfile:
+  glitchtipdb:

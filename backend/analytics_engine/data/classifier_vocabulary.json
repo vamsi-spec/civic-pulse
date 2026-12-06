@@ -1,0 +1,15 @@
+{
+  "about": "Short domain phrases per category, including common Telugu words written in English letters. Added to the training data so the classifier knows words that the English-only synthetic complaints never use. Written separately from the external test set (no sentence is shared).",
+  "phrases": {
+    "pothole": ["gunta on road", "road lo gunta", "pothole", "pit in road", "crater road", "hole in the road surface", "guntalu"],
+    "road_damage": ["road paadaindi", "broken road", "damaged road surface", "tar peeled off", "road cracks", "road kottukupoyindi", "uneven road stones"],
+    "drain_blockage": ["drainage block", "kaluva block", "drain choked", "gutter blocked", "drainage overflow", "murugu neeru", "silt in drain"],
+    "waterlogging": ["vaana neellu nilichayi", "flooded street", "water stagnation after rain", "neellu nilichipoyayi", "area flooded", "rain water logging", "low lying area flooding", "road submerged"],
+    "water_leakage": ["pipe leak", "pipeline leakage", "neellu leak", "water wastage from pipe", "burst pipe", "tap leak", "valve leaking"],
+    "no_water": ["neellu raavatledu", "kulayi neellu levu", "no drinking water", "water supply stopped", "taps dry", "manchi neellu raavu", "low water pressure", "muddy water in tap"],
+    "streetlight": ["light velagatledu", "street light off", "current pole light", "bulb fused", "dark street no light", "lamp not working", "lights flickering"],
+    "garbage": ["chetta", "chetta teeyatledu", "garbage pile", "waste not collected", "dustbin full", "trash dumping", "smell from garbage"],
+    "open_manhole": ["manhole moota ledu", "manhole open", "manhole cover missing", "open chamber", "manhole lid broken", "uncovered manhole"],
+    "exposed_wire": ["current wire", "current shock", "live wire", "wire padindi", "naked wires", "sparks from wire", "electric wire on road"]
+  }
+}

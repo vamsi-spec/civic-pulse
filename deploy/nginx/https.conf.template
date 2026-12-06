@@ -1,0 +1,73 @@
+# Phase P8: one JSON line per request for Loki; $uri leaves out the query string (searches may hold personal data).
+# request_id is passed to Django (X-Request-ID), so the Nginx line and the API line of one request share it.
+log_format civicpulse escape=json '{"time":"$time_iso8601","level":"info","logger":"nginx","request_id":"$request_id",'
+    '"ip":"$remote_addr","method":"$request_method","path":"$uri","status":$status,"bytes":$body_bytes_sent,'
+    '"seconds":$request_time,"upstream_seconds":"$upstream_response_time","ua":"$http_user_agent"}';
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+    root /usr/share/nginx/html;
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    add_header Strict-Transport-Security "max-age=${HSTS_SECONDS}" always;
+    include /etc/nginx/snippets/security-headers.conf;
+    server_tokens off;
+    access_log /dev/stdout civicpulse;
+
+    client_max_body_size 32m;   # repair evidence: two phone photos of up to 15 MB each
+
+    # Let's Encrypt checks this path when issuing or renewing the certificate
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+
+    # Prometheus reads metrics inside the server; never from outside (phase P8)
+    location = /api/metrics/ { return 404; }
+
+    location ~ ^/(api|admin)/ {
+        proxy_pass http://backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;   # the address Django trusts (phase P7)
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-ID $request_id;   # phase P8
+        proxy_read_timeout 180s;   # demo reset and model training take a while
+    }
+    location /static/ { alias /srv/static/; expires 7d; }
+    location /media/  { alias /srv/media/;  expires 1h; }
+
+    # React build: hashed files can be cached for long; every other path is a page of the app
+    # the offline service worker must be checked for updates on every visit (phase P5)
+    location = /sw.js { add_header Cache-Control "no-cache";
+        add_header Strict-Transport-Security "max-age=${HSTS_SECONDS}" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+    # private photos (phase P6): signed links are checked by MinIO, so the Host header must be passed unchanged
+    location /civicpulse-media/ {
+        proxy_pass http://minio:9000;
+        proxy_set_header Host $http_host;
+        client_max_body_size 20m;
+    }
+    location /assets/ { expires 1y; add_header Cache-Control "public, immutable";
+        add_header Strict-Transport-Security "max-age=${HSTS_SECONDS}" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml text/csv;
+    gzip_min_length 1024;
+}

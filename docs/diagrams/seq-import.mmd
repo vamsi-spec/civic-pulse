@@ -1,0 +1,17 @@
+sequenceDiagram
+  autonumber
+  actor Adm as Administrator
+  participant UI as React app
+  participant API as Django API
+  participant DB as PostgreSQL
+  Adm->>UI: Choose CSV file
+  UI->>UI: preview and validate in the browser
+  Adm->>UI: Import valid rows
+  UI->>API: POST /api/imports/ {file_name, csv}
+  API->>API: required columns, category names, inside a ward, date, duplicate IDs
+  API->>DB: INSERT ImportBatch + one ImportRow per line (with problems), AuditLog
+  API-->>UI: report (valid / flagged rows)
+  UI->>API: POST /api/imports/{id}/commit/
+  API->>DB: INSERT Complaint + StatusEvent for each valid row (priority, weather, safety alert)
+  API->>DB: duplicate and repeat checks, batch.committed_at, AuditLog
+  API-->>UI: created complaint codes

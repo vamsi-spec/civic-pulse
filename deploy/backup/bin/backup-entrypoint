@@ -1,0 +1,25 @@
+#!/bin/bash
+# Starts the backup schedule (default), or runs one of the tools: backup-nightly, backup-wal, backup-status,
+# restore-dump, restore-media, pitr-prepare, age-keygen, rclone ...
+set -euo pipefail
+export -p > /run/backup.env   # busybox cron starts jobs with an empty environment; the scripts read this file
+
+if [ "${1:-cron}" != cron ]; then
+  exec "$@"
+fi
+if [ "${BACKUP_ENABLED:-1}" != 1 ]; then   # staging and test copies must never write to the off-site store
+  echo '{"level":"warning","logger":"backup","msg":"BACKUP_ENABLED is not 1: no scheduled backups in this stack"}'
+  exec sleep infinity
+fi
+
+cat > /etc/crontabs/root <<CRON
+# min hour day month weekday   (time zone: $TZ)
+*/5 * * * *  /usr/local/bin/backup-wal      >/proc/1/fd/1 2>&1
+${BACKUP_SCHEDULE_MINUTE:-15} ${BACKUP_SCHEDULE_HOUR:-1} * * *  /usr/local/bin/backup-nightly  >/proc/1/fd/1 2>&1
+CRON
+. /usr/local/lib/backup/common.sh
+render_metrics
+log info "backup schedule started" wal "every 5 min" nightly "${BACKUP_SCHEDULE_HOUR:-1}:${BACKUP_SCHEDULE_MINUTE:-15}" \
+  offsite "${OFFSITE:-none}"
+[ -n "${BACKUP_AGE_RECIPIENT:-}" ] || log error "BACKUP_AGE_RECIPIENT is empty: no backup will be written until it is set"
+exec crond -f -l 8 -c /etc/crontabs

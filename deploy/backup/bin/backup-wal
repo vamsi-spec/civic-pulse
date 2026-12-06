@@ -1,0 +1,28 @@
+#!/bin/bash
+# Every 5 minutes (phase P8): encrypt new WAL files from the database's archive and copy them off-site.
+# With archive_timeout = 300 s this keeps the off-site copy at most about 10 minutes behind (target: 15 minutes).
+. /usr/local/lib/backup/common.sh
+
+new=0 bad=0
+for f in "$WAL_SRC"/*; do
+  [ -f "$f" ] || continue
+  case "$f" in *.tmp) continue ;; esac
+  out="$BACKUPS/wal/$(basename "$f").age"
+  [ -f "$out" ] && continue
+  if encrypt "$f" "$out"; then new=$((new + 1)); else bad=$((bad + 1)); fi
+done
+
+# WAL older than the oldest local base backup is no longer needed here (off-site keeps OFFSITE_DAYS)
+find "$WAL_SRC" "$BACKUPS/wal" -type f -mtime +"$(( KEEP_BASE + 1 ))" -delete
+
+if [ $bad -gt 0 ]; then
+  log error "WAL encryption failed" files "$bad"; record wal 0; exit 1
+fi
+if offsite_on; then
+  if ! rclone copy "$BACKUPS/wal" "$OFFSITE/wal" --log-level ERROR; then
+    log error "WAL off-site copy failed"; record wal 0; exit 1
+  fi
+  if [ "$(date +%H%M)" = "0300" ]; then rclone delete "$OFFSITE/wal" --min-age "${OFFSITE_DAYS}d" --log-level ERROR; fi
+fi
+[ $new -gt 0 ] && log info "WAL shipped" files "$new"
+record wal 1 "$new"

@@ -1,0 +1,9 @@
+# Keep Linux line endings for files that run inside Docker containers
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf
+*.template text eol=lf
+# backup scripts run in Linux containers (phase P8)
+deploy/backup/bin/* text eol=lf
+deploy/backup/lib/* text eol=lf
+*.alloy text eol=lf

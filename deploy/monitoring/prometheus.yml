@@ -1,0 +1,59 @@
+# Prometheus (phase P8): reads metrics every 30 s, keeps them 30 days, checks the rules in alerts.yml and sends
+# alerts to Alertmanager. Files in this folder are mounted at /etc/civicpulse.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  external_labels:
+    site: civicpulse
+
+rule_files:
+  - /etc/civicpulse/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # the API: requests, response times, complaints, outbox, jobs, queue (backend/apps/core/metrics.py)
+  - job_name: civicpulse
+    metrics_path: /api/metrics/
+    authorization:
+      type: Bearer
+      credentials_file: /etc/civicpulse/metrics_token   # same value as METRICS_TOKEN in deploy/prod.env
+    static_configs:
+      - targets: ["backend:8000"]
+
+  # the server: disk, memory, CPU; plus the backup result files written by the backup job (textfile collector)
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # uptime checks from inside the server: Nginx answers, and the API answers with database and cache ok
+  - job_name: uptime
+    metrics_path: /probe
+    params:
+      module: [http_internal]
+    static_configs:
+      - targets: ["http://web/", "http://backend:8000/api/health/"]
+    relabel_configs: &probe
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # the public address with its real certificate (targets/public.yml, see targets/public.example.yml)
+  - job_name: uptime-public
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: ["/etc/civicpulse/targets/public*.yml"]
+    relabel_configs: *probe
+
+  # the monitoring tools themselves
+  - job_name: monitoring
+    static_configs:
+      - targets: ["prometheus:9090", "alertmanager:9093", "loki:3100", "alloy:12345", "blackbox:9115"]

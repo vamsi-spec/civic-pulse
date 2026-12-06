@@ -1,0 +1,98 @@
+# CivicPulse — files that must never reach GitHub.
+# Rule of thumb: secrets, personal data, anything generated, anything machine-specific.
+
+# ------------------------------------------------------------------ secrets
+# Environment files hold passwords and keys; only the *.example files are committed.
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+deploy/ci.env
+# monitoring and backup secrets (phase P8)
+deploy/monitoring/alertmanager.yml
+deploy/monitoring/metrics_token
+deploy/monitoring/targets/public.yml
+# private keys and certificates (age backup key, TLS, SSH)
+*.key
+*.pem
+*.p12
+*.pfx
+deploy/certbot/conf/*
+deploy/certbot/www/*
+!deploy/certbot/**/.gitkeep
+
+# ------------------------------------------------------------------ personal data
+# Real staff list stays on the server (staff.example.csv is committed)
+backend/master_data/staff.csv
+# Database dumps and backups (phase P7/P8)
+*.dump
+*.sql
+*.sql.gz
+*.age
+/backup*/
+/backups/
+backups-offsite/
+backup-*.dump
+# Exports people download from the app
+civicpulse-complaints-*.csv
+civicpulse-my-data-*.json
+civicpulse-access-review-*.xlsx
+civicpulse-recovery-codes.txt
+civicpulse-sla*.xlsx
+civicpulse-sla*.pdf
+# Map exports from Google My Maps etc. (may hold locations of people)
+*.kml
+*.kmz
+# Files waiting to be deleted by hand
+_to_delete/
+
+# ------------------------------------------------------------------ Python / Django
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.sqlite3
+celerybeat-schedule*
+backend/media/
+backend/staticfiles/
+# trained models (rebuilt by the "ml" job) and the offline breached-password list
+backend/ml_models/
+breached-sha1.txt
+
+# ------------------------------------------------------------------ frontend (Node / Vite)
+node_modules/
+dist/
+coverage/
+.eslintcache
+*.tsbuildinfo
+.vite/
+playwright-report/
+test-results/
+# old copies of the generated demo data (regenerate with the dataset scripts)
+civicpulse-frontend/data/backup*/
+# accidental npm install in the project root
+/package-lock.json
+/package.json
+/node_modules/
+
+# ------------------------------------------------------------------ editors and operating systems
+*.log
+*.tmp
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json

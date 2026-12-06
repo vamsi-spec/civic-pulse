@@ -1,0 +1,23 @@
+flowchart LR
+  B[Browser] -- "HTTPS :443" --> N
+  subgraph VM["Server / cloud VM – Docker Compose (docker-compose.prod.yml)"]
+    N["web: Nginx 1.27<br/>React build · /static · /media<br/>TLS (Let's Encrypt)"]
+    G["backend: Gunicorn<br/>Django API (3 workers)"]
+    WK["worker: APScheduler<br/>scheduled jobs"]
+    PG[("db: PostgreSQL 16<br/>no public port")]
+    V1[(media volume)]
+    V2[(static volume)]
+    V3[(ml_models volume)]
+    CB["certbot (on demand)<br/>issue / renew certificate"]
+    N -- "/api/ /admin/ → :8000" --> G
+    G --> PG
+    WK --> PG
+    G --- V1
+    G --- V2
+    G --- V3
+    WK --- V1
+    WK --- V3
+    N -. read .- V1
+    N -. read .- V2
+    CB -. webroot .- N
+  end

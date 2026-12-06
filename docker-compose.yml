@@ -1,0 +1,160 @@
+# CivicPulse development stack
+#   docker compose up            -> database + Redis + backend (API on http://localhost:8000)
+#                                   + worker (Celery tasks) + beat (puts scheduled jobs on the queue)
+#   docker compose --profile frontend up   -> also runs the React app in a container
+# Most of the time, run the frontend directly with `npm run dev` in civicpulse-frontend/ instead.
+
+services:
+  db:
+    # PostgreSQL 16 with PostGIS (production phase P6); reads the same data folder as the plain image
+    image: postgis/postgis:16-3.4-alpine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Private photo storage, S3-compatible (production phase P6). Console: http://localhost:9001
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: civicpulse
+      MINIO_ROOT_PASSWORD: civicpulse-dev-secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Creates the private bucket once (then exits)
+  minio-setup:
+    image: cgr.dev/chainguard/minio:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 civicpulse civicpulse-dev-secret &&
+             mc mb --ignore-existing local/civicpulse-media && mc anonymous set none local/civicpulse-media"
+
+  # Optional virus scanner (phase P7): docker compose --profile security up -d
+  # then set CLAMAV_HOST=clamav in .env to scan uploads on this laptop too (needs about 1.5 GB of memory).
+  clamav:
+    profiles: ["security"]
+    image: clamav/clamav:stable
+    volumes:
+      - clamdb:/var/lib/clamav
+
+  # Job queue and shared cache (production phase P6)
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --save 60 1 --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      S3_BUCKET: civicpulse-media
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_ACCESS_KEY: civicpulse
+      S3_SECRET_KEY: civicpulse-dev-secret
+    command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./civicpulse-frontend/public/data:/demo-data:ro
+      - ./docs:/docs
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Runs background tasks from the queue: overdue scan, escalation, SMS/email, hotspots, forecasts, reports.
+  worker:
+    build: ./backend
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      S3_BUCKET: civicpulse-media
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_ACCESS_KEY: civicpulse
+      S3_SECRET_KEY: civicpulse-dev-secret
+    command: celery -A civicpulse worker -l info --concurrency 2
+    restart: unless-stopped
+    volumes:
+      - ./backend:/app
+      - ./civicpulse-frontend/public/data:/demo-data:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+  # Puts the scheduled jobs on the queue at the right times (exactly one of these must run).
+  beat:
+    build: ./backend
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      S3_BUCKET: civicpulse-media
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_ACCESS_KEY: civicpulse
+      S3_SECRET_KEY: civicpulse-dev-secret
+    command: celery -A civicpulse beat -l info --schedule /tmp/celerybeat-schedule
+    restart: unless-stopped
+    volumes:
+      - ./backend:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+  frontend:
+    profiles: ["frontend"]
+    image: node:20-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    ports:
+      - "5173:5173"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - ./civicpulse-frontend:/app
+      - frontend_node_modules:/app/node_modules
+
+volumes:
+  pgdata:
+  miniodata:
+  clamdb:
+  frontend_node_modules:

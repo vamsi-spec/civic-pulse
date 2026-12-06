@@ -1,0 +1,96 @@
+{
+  "name": "CivicPulse-VSKP synthetic grievance dataset",
+  "version": "1.0",
+  "generatedAt": "2026-11-07T12:30:00.000Z",
+  "seed": 20261107,
+  "city": "Visakhapatnam (GVMC)",
+  "period": {
+    "from": "2025-11-07",
+    "to": "2026-11-07"
+  },
+  "weatherSource": "Open-Meteo archive (366 real days)",
+  "license": "CC BY 4.0 (synthetic data, no real persons)",
+  "files": [
+    {
+      "file": "complaints.csv",
+      "rows": 4150,
+      "columns": 40,
+      "bytes": 1581589
+    },
+    {
+      "file": "status_history.csv",
+      "rows": 18898,
+      "columns": 6,
+      "bytes": 1599199
+    },
+    {
+      "file": "wards.csv",
+      "rows": 98,
+      "columns": 7,
+      "bytes": 127055
+    },
+    {
+      "file": "weather_daily.csv",
+      "rows": 366,
+      "columns": 4,
+      "bytes": 8086
+    },
+    {
+      "file": "evidence.csv",
+      "rows": 60,
+      "columns": 14,
+      "bytes": 13229
+    },
+    {
+      "file": "ground_truth_duplicates.csv",
+      "rows": 456,
+      "columns": 2,
+      "bytes": 10977
+    },
+    {
+      "file": "ground_truth_recurrences.csv",
+      "rows": 45,
+      "columns": 5,
+      "bytes": 1905
+    },
+    {
+      "file": "ground_truth_hotspots.csv",
+      "rows": 12,
+      "columns": 6,
+      "bytes": 593
+    },
+    {
+      "file": "duplicate_candidates.csv",
+      "rows": 79,
+      "columns": 8,
+      "bytes": 4710
+    },
+    {
+      "file": "categories.csv",
+      "rows": 10,
+      "columns": 6,
+      "bytes": 499
+    },
+    {
+      "file": "departments.csv",
+      "rows": 5,
+      "columns": 2,
+      "bytes": 160
+    },
+    {
+      "file": "data_dictionary.csv",
+      "rows": 34,
+      "columns": 4,
+      "bytes": 3163
+    }
+  ],
+  "quality": {
+    "uniqueIds": true,
+    "missingCoordinates": 0,
+    "coordinatesInsideCity": 4150,
+    "missingCreatedAt": 0,
+    "resolvedBeforeCreated": 0,
+    "historyStartsWithSubmitted": true,
+    "closedWithoutResolvedAt": 0
+  }
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BAE6FD"/><stop offset="1" stop-color="#F1F5F9"/></linearGradient></defs>
+<rect width="400" height="300" fill="url(#sky)"/>
+<rect x="0" y="150" width="400" height="150" fill="#9CA3AF"/>
+<rect x="0" y="150" width="400" height="10" fill="#6B7280"/>
+<g fill="#CBD5E1"><rect x="20" y="70" width="60" height="80"/><rect x="95" y="50" width="50" height="100"/><rect x="300" y="60" width="80" height="90"/></g>
+<g fill="#E2E8F0"><rect x="30" y="80" width="10" height="12"/><rect x="55" y="80" width="10" height="12"/><rect x="105" y="62" width="10" height="12"/><rect x="125" y="62" width="10" height="12"/><rect x="315" y="72" width="12" height="12"/><rect x="345" y="72" width="12" height="12"/></g>
+<g stroke="#F8FAFC" stroke-width="5" stroke-dasharray="26 18"><line x1="0" y1="232" x2="400" y2="232"/></g>
+<rect x="160" y="150" width="14" height="70" fill="#64748B"/><path d="M174 160 h40 v18" stroke="#64748B" stroke-width="12" fill="none"/><rect x="190" y="245" width="50" height="45" rx="6" fill="#F59E0B"/><rect x="250" y="250" width="40" height="40" rx="6" fill="#EF4444"/><rect x="110" y="250" width="40" height="40" rx="6" fill="#3B82F6"/>
+<rect x="10" y="10" rx="8" width="118.2" height="24" fill="#0B1F4D" opacity="0.85"/>
+<text x="21" y="26" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="600" fill="#fff">Citizen photo</text>
+<text x="390" y="290" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="10" fill="#fff" opacity="0.9">Demo photo · illustration</text>
+</svg>

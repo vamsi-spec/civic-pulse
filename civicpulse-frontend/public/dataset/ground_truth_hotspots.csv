@@ -1,0 +1,13 @@
+﻿hotspot_id,ward_no,center_lat,center_lng,dominant_category,member_count
+HS-01,33,17.714171,83.297318,drain_blockage,39
+HS-04,47,17.736752,83.281044,pothole,39
+HS-08,66,17.684758,83.212751,streetlight,37
+HS-03,43,17.732906,83.295376,waterlogging,35
+HS-12,17,17.740752,83.330829,drain_blockage,32
+HS-11,39,17.689024,83.288817,no_water,31
+HS-02,33,17.719089,83.297305,waterlogging,29
+HS-06,53,17.747289,83.248692,garbage,26
+HS-05,37,17.703707,83.304957,pothole,25
+HS-10,61,17.683035,83.242523,road_damage,24
+HS-07,23,17.739275,83.322134,garbage,18
+HS-09,75,17.670225,83.198711,water_leakage,17

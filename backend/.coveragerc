@@ -1,0 +1,11 @@
+# pytest --cov  (see README "Tests and coverage")
+[run]
+source = analytics_engine, apps
+omit =
+    */migrations/*
+    */management/commands/run_worker.py
+
+[report]
+skip_empty = True
+show_missing = False
+precision = 1

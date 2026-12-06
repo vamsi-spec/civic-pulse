@@ -1,0 +1,19 @@
+sequenceDiagram
+  autonumber
+  participant Sch as Worker (APScheduler)
+  participant Job as forecasting.jobs
+  participant Eng as analytics_engine.forecasting
+  participant DB as PostgreSQL
+  participant FS as ml_models volume
+  Note over Sch: Every Monday 03:00 (or run_job forecasts)
+  Sch->>Job: run_forecasts()
+  Job->>DB: weekly counts per ward × category, weather, ward density
+  Job->>Eng: build features (lags, rolling means, season, rain)
+  loop horizons 7, 14, 30 days
+    Eng->>Eng: chronological split, fit baselines + Random Forest + XGBoost
+    Eng->>Eng: compare MAE / RMSE, choose best
+  end
+  Job->>FS: save chosen models (joblib)
+  Job->>DB: INSERT ModelVersion (metrics) per horizon
+  Job->>DB: INSERT ForecastRun (payload: per-ward forecasts, risk levels), mark current
+  Note over Sch: 03:30 – classifier and deadline-risk models retrained the same way

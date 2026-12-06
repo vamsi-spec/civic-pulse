@@ -1,0 +1,11 @@
+﻿category,name,department,severity,sla_hours,is_safety
+pothole,Pothole,roads,0.6,72,0
+road_damage,Road Damage,roads,0.5,120,0
+drain_blockage,Drain Blockage,drainage,0.6,48,0
+waterlogging,Waterlogging,drainage,0.7,24,0
+water_leakage,Water Leakage,water,0.5,48,0
+no_water,No Water Supply,water,0.7,24,0
+streetlight,Streetlight Failure,electrical,0.4,72,0
+garbage,Garbage Not Collected,sanitation,0.5,24,0
+open_manhole,Open Manhole,drainage,1,6,1
+exposed_wire,Exposed Electrical Wire,electrical,1,4,1

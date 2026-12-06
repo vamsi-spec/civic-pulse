@@ -1,0 +1,6 @@
+# Bandit security lint (production phase P7): python -m bandit -r apps civicpulse analytics_engine -c pyproject.toml
+[tool.bandit]
+exclude_dirs = ["tests", "*/migrations/*"]
+# B101: assert is used only in tests and invariants. B311: random is used for synthetic data, never for secrets
+# (secrets come from the secrets module: apps/accounts/security.py).
+skips = ["B101", "B311"]

@@ -1,0 +1,65 @@
+# Backups (production phase P8): WAL archiving for point-in-time restore, nightly encrypted dump and base backup,
+# weekly test restore, off-site copy of the database files and photos. Use with the production stack:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.monitoring.yml -f docker-compose.backup.yml up -d
+# Set-up, laptop test and restore: deploy/backup/README.md and docs/runbooks/restore.md
+
+services:
+  db:
+    # Every finished WAL file is gzipped into the walarchive volume; archive_timeout forces one at least every
+    # 5 minutes, so at most about 10 minutes of changes are not yet off-site (service level: 15 minutes).
+    entrypoint: ["sh", "-c", "mkdir -p /wal-archive && chown postgres:postgres /wal-archive && exec docker-entrypoint.sh \"$$@\"", "--"]
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /wal-archive/%f.gz && gzip -c %p > /wal-archive/%f.gz.tmp && mv /wal-archive/%f.gz.tmp /wal-archive/%f.gz
+      - -c
+      - archive_timeout=300
+    volumes:
+      - walarchive:/wal-archive
+
+  # Scheduled: WAL every 5 minutes, full backup nightly (01:15 India time), test restore on Sundays
+  backup:
+    build: ./deploy/backup
+    image: civicpulse-backup:p8
+    restart: unless-stopped
+    network_mode: "service:db"   # PostgreSQL as 127.0.0.1 (allowed for base backups); MinIO by name
+    env_file:
+      - ${ENV_FILE:-deploy/prod.env}
+      - deploy/backup.env
+    environment:
+      PGHOST: 127.0.0.1
+      S3_ENDPOINT: http://minio:9000
+    volumes:
+      - backups:/backups
+      - walarchive:/wal-archive
+      - metrics_textfile:/textfile
+      - ${OFFSITE_FOLDER:-./backups-offsite}:/offsite
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Tools on demand (never scheduled): restore-dump, restore-media, pitr-prepare, backup-status, age-keygen
+  #   docker compose ... run --rm -v /path/to/age.key:/keys/age.key:ro restore restore-dump --from offsite
+  # /restore-target is this stack's database volume, for pitr-prepare while db is stopped.
+  restore:
+    profiles: ["restore"]
+    image: civicpulse-backup:p8
+    build: ./deploy/backup
+    env_file:
+      - ${ENV_FILE:-deploy/prod.env}
+      - deploy/backup.env
+    environment:
+      PGHOST: db
+      S3_ENDPOINT: http://minio:9000
+    volumes:
+      - backups:/backups
+      - pgdata:/restore-target
+      - ${OFFSITE_FOLDER:-./backups-offsite}:/offsite
+    command: ["backup-status"]
+
+volumes:
+  walarchive:
+  backups:
+  metrics_textfile:

@@ -1,0 +1,35 @@
+﻿file,field,type,description
+complaints.csv,complaint_id,string,"Unique ID, format CP-AP-NNNNN"
+complaints.csv,category,string,Issue type (see categories.csv)
+complaints.csv,department,string,Responsible department (see departments.csv)
+complaints.csv,description,string,"Citizen description (synthetic, template-based)"
+complaints.csv,latitude / longitude,float,WGS84 location of the issue
+complaints.csv,ward_no / ward_name,int / string,Ward containing the point
+complaints.csv,source_channel,string,"Mobile App, Web Portal, Call Centre, Ward Secretariat"
+complaints.csv,created_at,ISO datetime,When the complaint was registered
+complaints.csv,sla_due_at,ISO datetime,created_at + category SLA hours
+complaints.csv,resolved_at / closed_at,ISO datetime,Field completion / reviewer verification (blank if not yet)
+complaints.csv,status,string,"Open, Assigned, In Progress, Resolved, Closed, Reopened, Merged"
+complaints.csv,resolution_hours,float,resolved_at − created_at in hours
+complaints.csv,is_overdue,0/1,1 if resolved (or still open) after sla_due_at
+complaints.csv,is_safety,0/1,"Public-safety category (open manhole, exposed wire)"
+complaints.csv,group_id / report_count,string / int,Duplicate group and number of reports in it
+complaints.csv,duplicate_of,string,Ground truth: original complaint this one duplicates
+complaints.csv,recurrence_of,string,Ground truth: earlier closed complaint this one repeats
+complaints.csv,hotspot_id,string,Ground truth: planted hotspot this complaint belongs to
+complaints.csv,priority_score / priority_level,float / string,Explainable score 0–100 and High/Medium/Low
+complaints.csv,pc_*,float 0–1,"Priority components: severity, overdue, recurrence, population, reports"
+complaints.csv,rainfall_mm_day,float,Rainfall in Visakhapatnam on the day the complaint was reported (mm)
+complaints.csv,rainfall_mm_3day,float,"Total rainfall over the previous 3 days (mm), the value that drives demand in the generator"
+complaints.csv,temp_max_c,float,Maximum temperature that day (°C)
+complaints.csv,ward_population / ward_density_per_km2,int,Population and density of the complaint's ward
+complaints.csv,photo_file,string,Path of the photo attached to the complaint
+complaints.csv,photo_source / photo_license / photo_author,string,"Wikimedia Commons, Team photo or Illustration, with licence and author for attribution"
+complaints.csv,assigned_staff_id,string,Pseudonymous staff ID (no real persons)
+complaints.csv,is_synthetic,0/1,Always 1 in this dataset
+status_history.csv,"complaint_id, seq, status, changed_at, actor_type, note",mixed,Full append-only status trail
+wards.csv,"ward_no, ward_name, zone, population, area_km2, density_per_km2, boundary_wkt",mixed,Demo ward polygons (25 wards) with population
+weather_daily.csv,"date, rainfall_mm, temp_max_c, humidity_pct",mixed,Daily weather for Visakhapatnam
+evidence.csv,evidence_id … review_status,mixed,Before/after repair evidence with automatic checks
+ground_truth_*.csv,—,mixed,"Labels planted by the generator; used only for evaluation"
+duplicate_candidates.csv,pair_id … ground_truth,mixed,Pairs scored by the duplicate detector with the true label

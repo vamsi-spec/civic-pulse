@@ -1,0 +1,186 @@
+# CivicPulse production stack (one server). See deploy/README.md.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Separate demo environment on the same server (own database and volumes, port 8080):
+#   docker compose -p civicpulse-demo -f docker-compose.prod.yml --env-file deploy/demo.env up -d --build
+# Services: PostgreSQL, Redis (job queue + shared cache), Gunicorn (Django API), Celery worker and beat (background
+# and scheduled jobs), Nginx (React build + proxy + HTTPS).
+
+# Container logs (phase P7, CERT-In): rotated so the disk never fills; 20 files of 50 MB per service. Phase P8 ships
+# them to Loki, which keeps 180 days in India as the CERT-In directions require:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d   (see deploy/monitoring/README.md)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "20"
+
+x-backend: &backend
+  logging: *logging
+  build: ./backend
+  env_file: ${ENV_FILE:-deploy/prod.env}
+  environment:
+    DJANGO_SETTINGS_MODULE: civicpulse.settings.prod
+    POSTGRES_HOST: db
+    REDIS_URL: redis://redis:6379/0
+    S3_ENDPOINT: http://minio:9000
+    CLAMAV_HOST: clamav   # phase P7: every upload is virus-scanned; uploads are refused while the scanner is down
+  restart: unless-stopped
+  volumes:
+    - media:/app/media
+    - ml_models:/app/ml_models
+    - ./civicpulse-frontend/public/data:/demo-data:ro
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    minio:
+      condition: service_healthy
+
+services:
+  db:
+    logging: *logging
+    image: postgis/postgis:16-3.4-alpine  # PostgreSQL 16 + PostGIS (phase P6)
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-deploy/prod.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # no ports: the database is reachable only from the other containers
+
+  # Private photo storage (phase P6). Not published: Nginx forwards /<bucket>/ to it for signed links.
+  minio:
+    logging: *logging
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: server /data
+    env_file: ${ENV_FILE:-deploy/prod.env}  # MINIO_ROOT_USER / MINIO_ROOT_PASSWORD (same values as S3_ACCESS_KEY / S3_SECRET_KEY)
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio-setup:
+    logging: *logging
+    image: cgr.dev/chainguard/minio:latest
+    env_file: ${ENV_FILE:-deploy/prod.env}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 $${S3_ACCESS_KEY} $${S3_SECRET_KEY} &&
+             mc mb --ignore-existing local/$${S3_BUCKET:-civicpulse-media} &&
+             mc anonymous set none local/$${S3_BUCKET:-civicpulse-media}"
+
+  # Virus scanner for uploads (phase P7). Needs about 1.5 GB of memory; signatures update themselves (freshclam).
+  clamav:
+    logging: *logging
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+  redis:
+    logging: *logging
+    image: redis:7-alpine
+    restart: unless-stopped
+    # queue and cache only (the database holds everything that matters); keep up to 256 MB, evict cache keys first
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    <<: *backend
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             gunicorn civicpulse.wsgi:application --bind 0.0.0.0:8000
+             --workers $${GUNICORN_WORKERS:-3} --timeout 180 --error-logfile -"
+    # phase P8: no Gunicorn access log; Django writes one JSON line per request (apps/core/middleware.py)
+    volumes:
+      - media:/app/media
+      - ml_models:/app/ml_models
+      - static:/app/staticfiles
+      - ./civicpulse-frontend/public/data:/demo-data:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://localhost:8000/api/health/').status != 200)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: sh -c "celery -A civicpulse worker -l info --concurrency $${CELERY_CONCURRENCY:-2}"
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    command: celery -A civicpulse beat -l info --schedule /tmp/celerybeat-schedule
+    volumes: []
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    logging: *logging
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+      args:
+        APP_MODE: ${APP_MODE:-production}
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-deploy/prod.env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - static:/srv/static:ro
+      - media:/srv/media:ro
+      - ./deploy/certbot/conf:/etc/letsencrypt:ro
+      - ./deploy/certbot/www:/var/www/certbot:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Issues or renews the HTTPS certificate (run on demand, see deploy/README.md)
+  certbot:
+    logging: *logging
+    profiles: ["certbot"]
+    image: certbot/certbot:latest
+    volumes:
+      - ./deploy/certbot/conf:/etc/letsencrypt
+      - ./deploy/certbot/www:/var/www/certbot
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  clamdb:
+  media:
+  ml_models:
+  static:

@@ -1,0 +1,26 @@
+flowchart TB
+  U["<b>Users</b> (browser or phone)<br/>Citizen · Ward officer · Field staff · Reviewer · Commissioner · Administrator"]:::u
+  subgraph FE["Presentation layer – React 18 + Vite"]
+    direction LR
+    P[Role-based pages<br/>maps · charts · forms] --> S[Service layer<br/>demo JSON ⇄ live REST]
+  end
+  subgraph BE["Application layer – Django 5.2 + Django REST Framework (Gunicorn)"]
+    direction LR
+    AUTH[accounts<br/>JWT login, roles] ~~~ CMP[complaints<br/>workflow, photos, evidence] ~~~ INT[intelligence<br/>alerts, duplicates,<br/>hotspots, repeats] ~~~ AN[analytics<br/>KPIs, actions, fairness]
+    FC[forecasting<br/>forecasts, classifier,<br/>deadline risk] ~~~ SIM[simulation<br/>crew policies + ILP] ~~~ ADM[core · ingestion · dataset<br/>config, audit,<br/>CSV import, export]
+  end
+  subgraph ENG["Analytics engine – pure Python, no Django (unit-tested on ground truth)"]
+    direction LR
+    E1[geo · priority<br/>safety rules] ~~~ E2[DBSCAN hotspots<br/>TF-IDF duplicates<br/>recurrence] ~~~ E3[forecasting<br/>classifier<br/>SLA risk] ~~~ E4[simulator + ILP<br/>association rules<br/>equity]
+  end
+  W[Worker – APScheduler<br/>overdue every 15 min · priority hourly<br/>hotspots nightly · models weekly]
+  DB[(PostgreSQL 16)]
+  FS[(Media volume<br/>photos · models · dataset)]
+  U --> FE
+  FE -->|HTTPS · JSON · JWT| BE
+  BE --> ENG
+  W --> ENG
+  BE --> DB
+  W --> DB
+  BE --> FS
+  classDef u fill:#e0f2f1,stroke:#0f766e

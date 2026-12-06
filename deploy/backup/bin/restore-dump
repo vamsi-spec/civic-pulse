@@ -1,0 +1,44 @@
+#!/bin/bash
+# Restore a nightly database dump (phase P8). Run in the "restore" service of the stack you restore INTO:
+#   restore-dump --from offsite|local [--file civicpulse_2026-12-05_0115.dump.age] [--replace]
+# Needs the private key mounted at /keys/age.key. Restores into this stack's POSTGRES_DB on host "db".
+. /usr/local/lib/backup/common.sh
+
+from=local file="" replace=0
+while [ $# -gt 0 ]; do case "$1" in
+  --from) from=$2; shift 2 ;; --file) file=$2; shift 2 ;; --replace) replace=1; shift ;;
+  *) die "unknown option $1 (use --from offsite|local, --file NAME, --replace)" ;; esac; done
+
+t0=$(date +%s)
+work=$(mktemp -d /tmp/restore.XXXXXX); trap 'rm -rf "$work"' EXIT
+if [ "$from" = offsite ]; then
+  offsite_on || die "OFFSITE_REMOTE is not set"
+  [ -n "$file" ] || file=$(rclone lsf "$OFFSITE/db/daily" --include "*.dump.age" | sort | tail -n 1)
+  [ -n "$file" ] || die "no dump found in $OFFSITE/db/daily"
+  log info "downloading" file "$file"
+  rclone copyto "$OFFSITE/db/daily/$file" "$work/$file" --log-level ERROR || die "download failed"
+else
+  [ -n "$file" ] || file=$(ls -1 "$BACKUPS/daily" | grep '\.dump\.age$' | sort | tail -n 1)
+  [ -n "$file" ] || die "no dump found in $BACKUPS/daily"
+  cp "$BACKUPS/daily/$file" "$work/$file" || die "cannot read $BACKUPS/daily/$file"
+fi
+decrypt "$work/$file" "$work/db.dump" || die "could not decrypt $file (wrong key?)"
+rm -f "$work/$file"
+
+tables=$(psql -tAc "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'" 2>/dev/null || echo 0)
+if [ "${tables:-0}" -gt 1 ] && [ $replace = 0 ]; then
+  die "database $PGDATABASE on $PGHOST already has $tables tables. Add --replace to drop and recreate it."
+fi
+log warning "replacing database" database "$PGDATABASE" host "$PGHOST"
+psql -d postgres -qc "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()" >/dev/null
+psql -d postgres -qc "DROP DATABASE IF EXISTS \"$PGDATABASE\"" || die "cannot drop $PGDATABASE (stop backend, worker and beat first)"
+createdb "$PGDATABASE" || die "cannot create $PGDATABASE"
+pg_restore --no-owner --no-privileges --exit-on-error -d "$PGDATABASE" "$work/db.dump" || die "pg_restore failed"
+
+echo "== rows restored"
+for t in complaints_complaint accounts_user core_auditlog notifications_message privacy_privacyrequest; do
+  printf '  %-26s %s\n' "$t" "$(psql -tAc "SELECT count(*) FROM $t" 2>/dev/null || echo '-')"
+done
+echo "  newest complaint: $(psql -tAc "SELECT max(created_at) FROM complaints_complaint")"
+log info "database restored" file "$file" seconds "$(( $(date +%s) - t0 ))"
+echo "Next: start backend, worker and beat; run: python manage.py verify_audit_log"

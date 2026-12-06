@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-canvas text-navy-800 font-sans; font-feature-settings: 'tnum' 1; }
+  h1, h2, h3 { @apply text-navy-900; letter-spacing: -0.01em; }
+  /* a clear focus ring for keyboard users on everything that can be focused (WCAG 2.4.7) */
+  :focus-visible { outline: 2px solid #245A98; outline-offset: 2px; }
+  [role='region'][aria-label]:focus-visible, main:focus { outline: none; }
+}
+
+/* "Skip to main content": the first thing a keyboard user reaches, visible only when focused (WCAG 2.4.1) */
+.skip-link { position: absolute; left: 12px; top: -48px; z-index: 1000; padding: 8px 14px; border-radius: 6px;
+  background: #1B2733; color: #fff; font-weight: 600; font-size: 14px; }
+.skip-link:focus { top: 12px; }
+
+/* people who ask their system for less motion get none (WCAG 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-lg border border-line; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed; }
+  .btn-primary { @apply btn bg-teal-600 text-white hover:bg-teal-700; }
+  .btn-teal { @apply btn bg-teal-600 text-white hover:bg-teal-700; }
+  .btn-outline { @apply btn border border-line bg-white text-navy-900 hover:border-slate-400; }
+  .btn-ghost { @apply btn text-navy-900 hover:bg-slate-100; }
+  .input { @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20; }
+  .section-title { @apply text-2xl md:text-3xl font-bold text-navy-900; }
+}
+
+.scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+.scrollbar-thin::-webkit-scrollbar-thumb { background: rgba(148,163,184,.5); border-radius: 9999px; }
+
+/* keep Leaflet's internal z-indexes from covering the sticky top bar */
+.leaflet-container { isolation: isolate; font-family: inherit; }
+
+/* Printing (Dashboard → Export): hide navigation, keep the content */
+@media print {
+  aside, header, .no-print { display: none !important; }
+  .lg\:pl-64 { padding-left: 0 !important; }
+  body { background: #fff; }
+  .card { box-shadow: none; break-inside: avoid; }
+}

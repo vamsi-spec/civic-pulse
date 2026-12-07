@@ -27,7 +27,7 @@ LINE = 41  # 40 hex characters + newline
 
 
 def sha1(password):
-    return hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    return hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
 
 
 def _online(digest):

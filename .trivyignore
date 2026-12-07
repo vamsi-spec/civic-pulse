@@ -1,0 +1,7 @@
+# Nginx master starts as root to bind ports 80/443 and render entrypoint templates; worker processes run as nginx.
+# Backup container entrypoint initializes /run/backup.env, crontabs, and runs crond as root for pgdata/backup volumes.
+DS-0002
+
+# pip's vendored SBOM (pip/_vendor/bom.cdx.json) cites setuptools@70.3.0 solely for vendored pkg_resources;
+# actual setuptools installed in the image is >=78.1.1 and PackageIndex (CVE-2025-47273) is not in pip/_vendor.
+CVE-2025-47273

@@ -48,7 +48,8 @@ def bulk_changes():
 
 def request_key(name, request):
     params = "&".join(f"{k}={v}" for k, v in sorted(request.query_params.lists()))
-    return f"civicpulse:an:{name}:{data_version()}:{hashlib.sha1(params.encode()).hexdigest()[:16]}"
+    digest = hashlib.sha1(params.encode(), usedforsecurity=False).hexdigest()[:16]
+    return f"civicpulse:an:{name}:{data_version()}:{digest}"
 
 
 def cached_get(name, seconds):

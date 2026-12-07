@@ -12,6 +12,7 @@ ENV VITE_DATA_MODE=live \
 RUN if [ "$APP_MODE" = "production" ]; then npm run build:prod; else npx vite build --mode live; fi
 
 # Stage 2: Nginx serves the build and passes /api and /admin to Gunicorn
+# Master starts as root to bind ports 80/443 and run entrypoint templates; workers drop to nginx
 FROM nginx:1.27-alpine
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY deploy/nginx/http.conf.template deploy/nginx/https.conf.template /etc/nginx/civicpulse/

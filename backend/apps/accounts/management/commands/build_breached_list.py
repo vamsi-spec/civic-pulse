@@ -29,7 +29,7 @@ class Command(BaseCommand):
                     break
                 word = line.rstrip("\r\n")
                 if word:
-                    hashes.add(hashlib.sha1(word.encode("utf-8")).hexdigest().upper())
+                    hashes.add(hashlib.sha1(word.encode("utf-8"), usedforsecurity=False).hexdigest().upper())
         with open(out, "w", encoding="ascii", newline="\n") as f:
             for h in sorted(hashes):
                 f.write(h + "\n")

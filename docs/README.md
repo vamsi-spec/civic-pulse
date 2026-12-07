@@ -12,6 +12,7 @@ B.Tech CSE final year project, ANITS Visakhapatnam (2023–27).
 | [backend-chapter.md](backend-chapter.md) | Backend chapter for the project report (design, algorithms, testing, results) |
 | [demo-script.md](demo-script.md) | 10-minute live demo, role by role, with preparation checklist |
 | [../deploy/README.md](../deploy/README.md) | Production deployment with HTTPS |
+| [runbooks/](runbooks/README.md) | Operations: deploy, roll back, restore, rotate secrets, incidents, add a ward or department |
 | [../civicpulse-frontend/docs/](../civicpulse-frontend/docs/) | Frontend modules, synthetic dataset, demo-mode script |
 
 ## Diagrams

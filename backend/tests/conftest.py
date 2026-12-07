@@ -17,6 +17,16 @@ PASSWORD = "test-pass-123"
 
 
 @pytest.fixture(autouse=True)
+def _gov_sign_in_off(settings):
+    """Captcha, the citizen registration form and staff SMS / email codes are tested in test_auth_gov.py; elsewhere they
+    would only add steps to every sign-in."""
+    settings.CAPTCHA_REQUIRED = False
+    settings.CITIZEN_PROFILE_REQUIRED = False
+    settings.STAFF_SMS_OTP = False
+    settings.STAFF_EMAIL_OTP = False
+
+
+@pytest.fixture(autouse=True)
 def _clear_throttle_cache():
     cache.clear()  # login throttle counters must not leak between tests
     clock.reset_cache()  # the demo clock re-reads the seed time (seeded tests start it at the reference date)

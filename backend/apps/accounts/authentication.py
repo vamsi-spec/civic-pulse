@@ -44,6 +44,11 @@ def account_gate(request, user):
     if settings.PRIVACY_CONSENT_REQUIRED and privacy_required(user):  # phase P7 (DPDP Act s.6)
         raise AccountRequired({"detail": "Please read and accept the privacy notice first.",
                                "code": "privacy_required"})
+    from .citizens import profile_required
+
+    if profile_required(user):  # registration details (name, address, ward …) not given yet
+        raise AccountRequired({"detail": "Please complete your registration details first.",
+                               "code": "profile_required"})
 
 
 def enforce_csrf(request):

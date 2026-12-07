@@ -6,11 +6,13 @@ the MSG91 gateway call, sign-in codes and the daily digest.
 and a failed gateway call is retried.
 """
 
+import io
 import json
 from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.complaints.models import Complaint
 from apps.notifications import channels, outbox
@@ -39,7 +41,7 @@ def test_every_status_change_sends_one_message_per_recipient(two_reporters, logi
 
     officer.post("/api/complaints/CP-AP-00001/assign/", {"staff": "B. Suresh Kumar"}, format="json")
     assert sms("assigned").count() == 2  # both reporters, once each
-    assert set(sms("assigned").values_list("to", flat=True)) == {"+91 98480 12345", "+91 90000 11111"}
+    assert set(sms("assigned").values_list("to", flat=True)) == {"+919848012345", "+919000011111"}
     job_mail = Message.objects.get(channel="email", template="assigned")  # the field worker's new-job email
     assert job_mail.to == w["field"].email and "CP-AP-00001" in job_mail.body
 
@@ -171,7 +173,7 @@ def test_staff_email_follows_preferences(world, login):
 def test_citizen_and_walk_in_get_received_sms(world, login):
     body = {"category": "pothole", "lat": 17.76, "lng": 83.24, "description": "Deep pothole near the temple gate"}
     code = login(world["citizen"]).post("/api/complaints/", body, format="json").json()["id"]
-    assert sms("received", complaint__code=code).get().to == "+91 98480 12345"
+    assert sms("received", complaint__code=code).get().to == "+919848012345"
     walk_in = {**body, "citizen_name": "Appa Rao", "citizen_phone": "9876501234"}
     code = login(world["officer"]).post("/api/complaints/", walk_in, format="json").json()["id"]
     m = sms("received", complaint__code=code).get()
@@ -206,3 +208,63 @@ def test_daily_digest_once_a_day(world):
     mail = Message.objects.get(template="digest")
     assert mail.to == world["officer"].email and "CP-AP-00009" in mail.body and "2 unread" in mail.body
     assert not Message.objects.filter(template="digest", user=world["citizen"]).exists()  # staff only
+
+
+class _Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_fast2sms_sends_sign_in_codes_on_its_otp_route(settings, monkeypatch):
+    settings.SMS_BACKEND, settings.FAST2SMS_API_KEY, settings.SMS_REAL_NUMBERS = "fast2sms", "f2s-key", ()
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["url"], seen["headers"], seen["body"] = req.full_url, dict(req.headers), json.loads(req.data)
+        return _Reply(b'{"return": true, "request_id": "lwdtp7cjyqxvfe9", "message": ["SMS sent successfully."]}')
+
+    monkeypatch.setattr(channels.urllib.request, "urlopen", fake_urlopen)
+    ref = channels.send_sms("+91 98480 12345", "otp", "te", "…", ["482913"])
+    assert ref == "lwdtp7cjyqxvfe9" and seen["url"] == settings.FAST2SMS_URL
+    assert seen["headers"]["Authorization"] == "f2s-key"
+    assert seen["body"] == {"route": "otp", "variables_values": "482913", "numbers": "9848012345"}
+
+
+def test_fast2sms_refuses_other_texts_and_explains_errors(settings, monkeypatch):
+    settings.SMS_BACKEND, settings.FAST2SMS_API_KEY, settings.SMS_REAL_NUMBERS = "fast2sms", "f2s-key", ()
+    with pytest.raises(channels.SendError) as no:
+        channels.send_sms("+919848012345", "assigned", "en", "…", ["CP-AP-1", "x"])
+    assert no.value.retry is False and "sign-in codes only" in str(no.value)
+
+    def kyc_missing(req, timeout):
+        raise channels.urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(
+            b'{"return": false, "status_code": 996, "message": "Before using OTP SMS API, complete KYC."}'))
+
+    monkeypatch.setattr(channels.urllib.request, "urlopen", kyc_missing)
+    with pytest.raises(channels.SendError) as kyc:
+        channels.send_sms("+919848012345", "otp", "en", "…", ["482913"])
+    assert kyc.value.retry is False and "complete KYC" in str(kyc.value)
+
+
+def test_only_listed_numbers_get_real_texts_while_testing(db, settings, monkeypatch, api):
+    settings.SMS_BACKEND, settings.FAST2SMS_API_KEY = "fast2sms", "f2s-key"
+    settings.SMS_REAL_NUMBERS = ("98480 12345",)
+    settings.APP_MODE = "demo"
+    calls = []
+    monkeypatch.setattr(channels.urllib.request, "urlopen", lambda req, timeout: calls.append(req) or _Reply(
+        b'{"return": true, "request_id": "r1"}'))
+    assert channels.real_sms("+919848012345") and not channels.real_sms("+919848099999")
+    mine = api.post("/api/auth/otp/", {"phone": "9848012345"}, format="json", HTTP_X_REAL_IP="198.51.100.31")
+    assert mine.status_code == 200 and "devCode" not in mine.json() and len(calls) == 1  # a real text
+    demo = APIClient().post("/api/auth/otp/", {"phone": "9848099999"}, format="json",
+                            HTTP_X_REAL_IP="198.51.100.32")
+    assert demo.status_code == 200 and demo.json()["devCode"] and len(calls) == 1  # log only, code on screen

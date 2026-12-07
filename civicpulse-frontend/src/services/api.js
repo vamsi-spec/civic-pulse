@@ -135,7 +135,7 @@ export async function apiFetch(path, { method = 'GET', body, auth = true, backgr
       window.dispatchEvent(new Event('civicpulse:logout'))
       throw new ApiError('Your session has ended. Please sign in again.', 401, data)
     }
-    if (res.status === 403 && ['password_change_required', 'mfa_setup_required', 'privacy_required'].includes(data?.code)) {
+    if (res.status === 403 && ['password_change_required', 'mfa_setup_required', 'privacy_required', 'profile_required'].includes(data?.code)) {
       window.dispatchEvent(new CustomEvent('civicpulse:account-required', { detail: data.code }))
     }
     throw new ApiError(errorMessage(data, res.status), res.status, data)

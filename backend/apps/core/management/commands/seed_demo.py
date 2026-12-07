@@ -21,7 +21,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.models import CitizenProfile, User
+from apps.accounts.security import normalize_phone
 from apps.complaints.models import Complaint, Evidence, IssueGroup, StatusEvent
 from apps.core import clock
 from apps.core.models import AuditLog, Category, Department, SystemConfig
@@ -191,7 +192,7 @@ class Command(BaseCommand):
             users.append(
                 User(
                     email=persona_email.get(u["name"], u["email"]).lower(),
-                    full_name=u["name"], role=role, phone=u.get("phone", ""), staff_code=u["id"],
+                    full_name=u["name"], role=role, phone=normalize_phone(u.get("phone", "")) or "", staff_code=u["id"],
                     department_id=u.get("department"), is_active=u.get("active", True),
                     last_login=dt(u.get("lastLogin")), password=hashed,
                     is_staff=role == "admin", is_superuser=role == "admin",
@@ -200,11 +201,15 @@ class Command(BaseCommand):
         users.append(
             User(
                 email=persona_email[PERSONAS["citizen"]], full_name=PERSONAS["citizen"], role="citizen",
-                phone=CITIZEN_PHONE, staff_code="C001", password=hashed,
+                phone=normalize_phone(CITIZEN_PHONE), staff_code="C001", password=hashed,
             )
         )
         User.objects.bulk_create(users)
         self.users = {u.full_name: u for u in User.objects.exclude(staff_code="")}
+        # the demo citizen is registered like a real one (government-style sign-up: address, PIN code, ward)
+        CitizenProfile.objects.create(user=self.users[PERSONAS["citizen"]], gender="female",
+                                      address="12-5-48, Beach Road", locality="Siripuram", pincode="530003",
+                                      ward_id=None)
 
         # officers' wards
         through = User.wards.through
@@ -444,5 +449,11 @@ class Command(BaseCommand):
             msg = f"  skipped {n} {label} that point to complaints not in complaints.json"
             self.stdout.write(self.style.WARNING(msg))
         self.stdout.write("\nDemo logins (password as given with --password, default Demo@1234):")
-        for role in PERSONAS:
-            self.stdout.write(f"  {role:<13} demo.{role}@civicpulse.in")
+        for role, name in PERSONAS.items():
+            u = getattr(self, "users", {}).get(name)
+            how = f"mobile {u.phone}" if role == "citizen" and u else \
+                f"ID {u.staff_code} / mobile {u.phone or '-'}" if u else ""
+            self.stdout.write(f"  {role:<13} demo.{role}@civicpulse.in  {how}")
+        self.stdout.write(
+            "  Citizens sign in with the mobile number and the SMS code; staff with mobile, ID or email,\n"
+            "  the password, then the SMS code. Without an SMS gateway the code is shown on screen.")

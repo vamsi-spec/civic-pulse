@@ -88,6 +88,14 @@ class User(AbstractUser):
     def __str__(self):
         return f"{self.full_name} <{self.email}>"
 
+    def save(self, *args, **kwargs):
+        # one format for every mobile number (+91XXXXXXXXXX), so staff can sign in with it and lookups match
+        if self.phone:
+            from .security import normalize_phone
+
+            self.phone = normalize_phone(self.phone) or self.phone
+        super().save(*args, **kwargs)
+
     @property
     def is_staff_role(self):
         return self.role != self.Role.CITIZEN
@@ -106,6 +114,7 @@ class OneTimeCode(models.Model):
         SMS_LOGIN = "sms_login", "SMS sign-in code"
         SETUP = "setup", "Account setup link"
         RESET = "reset", "Password reset link"
+        EMAIL_VERIFY = "email_verify", "Email address check"
 
     purpose = models.CharField(max_length=20, choices=Purpose.choices, db_index=True)
     user = models.ForeignKey(User, null=True, blank=True, on_delete=models.CASCADE, related_name="one_time_codes")
@@ -210,3 +219,31 @@ class AdminApproval(models.Model):
 
     class Meta:
         ordering = ["-requested_at"]
+
+
+class CitizenProfile(models.Model):
+    """What a citizen gives when registering (government-portal style). Mobile number and name are on the User.
+    Aadhaar is never stored: only that it was checked through DigiLocker, when, and its last four digits."""
+
+    class Gender(models.TextChoices):
+        FEMALE = "female", "Female"
+        MALE = "male", "Male"
+        TRANSGENDER = "transgender", "Transgender"
+        NOT_SAID = "not_said", "Prefer not to say"
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="citizen_profile")
+    gender = models.CharField(max_length=12, choices=Gender.choices)
+    address = models.CharField(max_length=300)
+    locality = models.CharField(max_length=120, blank=True)
+    pincode = models.CharField(max_length=6)
+    ward = models.ForeignKey("geo.Ward", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    email = models.EmailField(blank=True)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
+    aadhaar_verified_at = models.DateTimeField(null=True, blank=True)
+    aadhaar_last4 = models.CharField(max_length=4, blank=True)
+    aadhaar_name_matches = models.BooleanField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Profile of {self.user}"

@@ -74,6 +74,7 @@ def export_for(user, request=None):
         "profile": {"name": user.full_name, "phone": user.phone, "language": user.language, "role": user.role,
                     "accountCreated": iso(user.date_joined), "lastSignIn": iso(user.last_login),
                     "privacyNotice": {"version": user.privacy_version, "acceptedAt": iso(user.privacy_accepted_at)}},
+        "registration": _registration(user),
         "preferences": {"sms": pref.sms if pref else True, "email": pref.email if pref else True},
         "complaints": [complaint_dict(c, user=user, request=request, with_history=True) for c in complaints],
         "messagesOnYourComplaints": [
@@ -86,6 +87,17 @@ def export_for(user, request=None):
         "privacyRequests": [{"kind": r.kind, "details": r.details, "status": r.status, "at": iso(r.created_at),
                              "response": r.response} for r in user.privacy_requests.all()],
     }
+
+
+def _registration(user):
+    from apps.accounts.models import CitizenProfile
+
+    p = CitizenProfile.objects.filter(user=user).select_related("ward").first()
+    if p is None:
+        return None
+    return {"gender": p.get_gender_display(), "address": p.address, "locality": p.locality, "pincode": p.pincode,
+            "ward": p.ward.name if p.ward else None, "email": p.email, "emailConfirmed": bool(p.email_verified_at),
+            "aadhaarVerified": bool(p.aadhaar_verified_at), "aadhaarLast4": p.aadhaar_last4 or None}
 
 
 # ---------------------------------------------------------------- delete my account
@@ -105,6 +117,9 @@ def erase_account(request, user):
             anonymise_complaint(c, now)
         Notification.objects.filter(user=user).delete()
         Preference.objects.filter(user=user).delete()
+        from apps.accounts.models import CitizenProfile
+
+        CitizenProfile.objects.filter(user=user).delete()  # registration details: address, email, Aadhaar check
         Message.objects.filter(user=user).update(to=mask_phone(phone) if phone else "(erased)", user=None)
         if phone:
             OneTimeCode.objects.filter(phone=phone).delete()

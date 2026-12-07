@@ -108,10 +108,15 @@ export function AuthProvider({ children }) {
   const verifyRecovery = useCallback(async (mfaTicket, recoveryCode) => signedIn(
     await apiPost('/api/auth/login/mfa/', { mfaTicket, recoveryCode }, { auth: false })), [signedIn])
   // Citizens: mobile number + SMS code
-  const requestOtp = useCallback((phone, language) => apiPost('/api/auth/otp/', { phone, language }, { auth: false }), [])
+  // extra: the captcha answer ({ captchaId, captcha })
+  const requestOtp = useCallback((phone, language, extra = {}) => apiPost('/api/auth/otp/', { phone, language, ...extra }, { auth: false }), [])
   // acceptPrivacy: the privacy notice version the citizen agreed to on the sign-in form (DPDP Act, phase P7)
-  const verifyOtp = useCallback(async (phone, code, acceptPrivacy) => signedIn(
-    await apiPost('/api/auth/otp/verify/', { phone, code, acceptPrivacy }, { auth: false })), [signedIn])
+  // extra: { mode: 'register' | 'login', profile } (government-style registration)
+  const verifyOtp = useCallback(async (phone, code, acceptPrivacy, extra = {}) => signedIn(
+    await apiPost('/api/auth/otp/verify/', { phone, code, acceptPrivacy, ...extra }, { auth: false })), [signedIn])
+  // Staff: the 6-digit code sent to the registered mobile
+  const verifySms = useCallback(async (mfaTicket, smsCode) => signedIn(
+    await apiPost('/api/auth/login/mfa/', { mfaTicket, smsCode }, { auth: false })), [signedIn])
 
   const logout = useCallback(() => {
     if (isLive) {
@@ -126,8 +131,8 @@ export function AuthProvider({ children }) {
     const roleKey = isLive ? liveUser?.role ?? null : demoKey
     const role = roleKey ? ROLES[roleKey] : null
     const user = isLive ? liveUser : role?.user
-    return { role, roleKey, user, login, logout, isLive, verifyMfa, verifyPasskey, verifyRecovery, requestOtp, verifyOtp, signedIn, refreshUser }
-  }, [demoKey, liveUser, login, logout, verifyMfa, verifyPasskey, verifyRecovery, requestOtp, verifyOtp, signedIn, refreshUser])
+    return { role, roleKey, user, login, logout, isLive, verifyMfa, verifyPasskey, verifyRecovery, verifySms, requestOtp, verifyOtp, signedIn, refreshUser }
+  }, [demoKey, liveUser, login, logout, verifyMfa, verifyPasskey, verifyRecovery, verifySms, requestOtp, verifyOtp, signedIn, refreshUser])
 
   if (checking) {
     return <div className="grid min-h-screen place-items-center text-sm text-muted">Signing you in…</div>

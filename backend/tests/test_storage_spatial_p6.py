@@ -12,6 +12,7 @@ from django.db import connection
 from apps.complaints.models import Complaint
 from apps.geo import spatial
 
+
 @pytest.fixture(autouse=True)
 def _fresh_check():
     spatial._checked.clear()  # the test database is checked on its own
@@ -80,3 +81,17 @@ def test_copy_command_needs_object_storage(settings):
     settings.S3_BUCKET = ""
     with pytest.raises(CommandError):
         call_command("move_media_to_storage")
+
+
+def test_reassign_wards_after_new_boundaries(postgis, world, capsys):
+    """docs/runbooks/add-ward-or-department.md: complaints follow their location into the new ward."""
+    from apps.core.models import AuditLog
+
+    Complaint.objects.filter(code="CP-AP-00001").update(ward_id=2)  # as if ward 2's old border covered this point
+    call_command("reassign_wards")
+    assert "1 would change ward" in capsys.readouterr().out
+    assert Complaint.objects.get(code="CP-AP-00001").ward_id == 2  # report only
+    call_command("reassign_wards", "--commit")
+    assert Complaint.objects.get(code="CP-AP-00001").ward_id == 1
+    assert Complaint.objects.get(code="CP-AP-00002").ward_id == 2  # already right: untouched
+    assert AuditLog.objects.filter(action="Wards reassigned").count() == 1

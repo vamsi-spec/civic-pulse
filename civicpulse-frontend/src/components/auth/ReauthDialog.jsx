@@ -44,13 +44,16 @@ export default function ReauthDialog() {
   }
   const sendSms = async () => {
     setBusy(true); setError('')
-    try { setSms(await apiPost('/api/auth/reauth/options/', { method: 'sms' })) } catch (err) { setError(err.message) } finally { setBusy(false) }
+    const method = ask.methods.includes('password') && ask.methods.includes('email') ? 'email' : 'sms' // staff: email first
+    try { setSms(await apiPost('/api/auth/reauth/options/', { method })) } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
   if (!ask) return null
-  const citizen = ask.methods.includes('sms')
+  const citizen = !ask.methods.includes('password') // citizens confirm with an SMS code only
   const passkey = ask.methods.includes('passkey') && passkeysSupported()
   const totp = ask.methods.includes('totp')
+  const staffSms = (ask.methods.includes('email') || ask.methods.includes('sms')) && !citizen && !totp // a code we send
+  const staffByEmail = staffSms && ask.methods.includes('email')
   return (
     <Modal open title={<span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4" />{t('Confirm it is you')}</span>} onClose={() => finish(false)}>
       {citizen ? (
@@ -69,7 +72,7 @@ export default function ReauthDialog() {
           {error && <p role="alert" className="text-rose-600">{error}</p>}
         </form>
       ) : (
-        <form className="space-y-3 text-sm" onSubmit={(e) => { e.preventDefault(); send(useRecovery ? { password, recoveryCode: code } : { password, code }) }}>
+        <form className="space-y-3 text-sm" onSubmit={(e) => { e.preventDefault(); send(useRecovery ? { password, recoveryCode: code } : staffSms ? { password, smsCode: code } : { password, code }) }}>
           <p className="text-slate-600">{t('For your security, enter your password again before this.')}</p>
           <input className="input" type="password" autoComplete="current-password" required placeholder={t('Password')} aria-label={t('Password')}
             value={password} onChange={(e) => setPassword(e.target.value)} data-autofocus />
@@ -78,12 +81,17 @@ export default function ReauthDialog() {
               <Fingerprint className="h-4 w-4" />{t(busy ? 'Checking…' : 'Confirm with my passkey')}
             </button>
           )}
-          {ask.needsSecondStep && (totp || useRecovery) && (
+          {ask.needsSecondStep && staffSms && !useRecovery && !sms && (
+            <button type="button" className="btn-outline w-full py-2" disabled={busy} onClick={sendSms}>{t(busy ? 'Sending…' : staffByEmail ? 'Send code to my email' : 'Send code to my mobile')}</button>
+          )}
+          {staffSms && sms?.devCode && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{t(staffByEmail ? 'No email service is connected for this address, so the code is shown here:' : 'No SMS service is connected on this server yet, so the code is shown here:')} <strong className="font-mono">{sms.devCode}</strong></p>}
+          {staffSms && sms && !sms.devCode && <p className="text-xs text-slate-600">{t('Code sent to {phone}. It is valid for 5 minutes.', { phone: sms.email ?? sms.phone })}</p>}
+          {ask.needsSecondStep && (totp || useRecovery || (staffSms && sms)) && (
             <input className="input text-center tracking-widest" autoComplete="one-time-code" required maxLength={useRecovery ? 13 : 7}
               placeholder={useRecovery ? 'XXXXX-XXXXX' : '000000'} value={code} onChange={(e) => setCode(e.target.value)}
               aria-label={t(useRecovery ? 'Recovery code' : 'Two-step sign-in code')} />
           )}
-          {(!ask.needsSecondStep || totp || useRecovery) && (
+          {(!ask.needsSecondStep || totp || useRecovery || (staffSms && sms)) && (
             <button className="btn-primary w-full py-2" disabled={busy || !password || (ask.needsSecondStep && !code)}>{t(busy ? 'Checking…' : 'Confirm')}</button>
           )}
           {ask.needsSecondStep && !useRecovery && <button type="button" className="text-xs text-teal-700 underline" onClick={() => { setUseRecovery(true); setCode('') }}>{t('Lost your phone? Use a recovery code')}</button>}

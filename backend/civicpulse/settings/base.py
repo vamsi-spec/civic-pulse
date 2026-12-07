@@ -16,6 +16,9 @@ def env_list(name, default=""):
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "insecure-dev-only-key")
+# Key rotation (docs/runbooks/rotate-secrets.md): old keys, comma-separated, still accepted for signed values and
+# recovery codes until they are removed. Keep an old key here for at least 30 days after a rotation.
+SECRET_KEY_FALLBACKS = [k.strip() for k in os.environ.get("DJANGO_SECRET_KEY_FALLBACKS", "").split(",") if k.strip()]
 DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
@@ -185,7 +188,8 @@ REST_FRAMEWORK = {
         "classify": os.environ.get("CLASSIFY_RATE", "60/min"),
         "otp": os.environ.get("OTP_RATE", "10/hour"),
         "password_reset": os.environ.get("PASSWORD_RESET_RATE", "10/hour"),
-        "refresh": os.environ.get("REFRESH_RATE", "120/min"),  # auth plan A1 (offices share one address)
+        "refresh": os.environ.get("REFRESH_RATE", "120/min"),
+        "captcha": os.environ.get("CAPTCHA_RATE", "60/min"),  # auth plan A1 (offices share one address)
     },
 }
 
@@ -223,12 +227,18 @@ MFA_REQUIRED_ROLES = tuple(r for r in os.environ.get(
     "MFA_REQUIRED_ROLES", "admin,commissioner" if APP_MODE == "production" else "").split(",") if r)
 # ward officers only see complaints in their own wards (the demo officer shows the whole city)
 OFFICER_WARD_SCOPING = os.environ.get("OFFICER_WARD_SCOPING", "1" if APP_MODE == "production" else "0") == "1"
-SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")  # 'console' writes messages to the log; 'msg91' sends them
+SMS_BACKEND = os.environ.get("SMS_BACKEND", "console")  # console = log only; msg91 or fast2sms send them
 # MSG91 Flow API (phase P4). Template IDs come from DLT registration:
 #   SMS_TEMPLATE_IDS={"received": {"en": "65f…", "te": "65f…"}, "otp": {"en": "…"}, …}
 MSG91_URL = os.environ.get("MSG91_URL", "https://control.msg91.com/api/v5/flow")
 MSG91_AUTH_KEY = os.environ.get("MSG91_AUTH_KEY", "")
 SMS_TEMPLATE_IDS = json.loads(os.environ.get("SMS_TEMPLATE_IDS") or "{}")
+# Fast2SMS OTP route: real sign-in codes for the project demo, no DLT registration of our own (SMS_BACKEND=fast2sms)
+FAST2SMS_URL = os.environ.get("FAST2SMS_URL", "https://www.fast2sms.com/dev/bulkV2")
+FAST2SMS_API_KEY = os.environ.get("FAST2SMS_API_KEY", "")
+# Testing a real gateway: only these numbers (comma list) get real texts; others stay in the log with the code on
+# screen. Empty = every number (production).
+SMS_REAL_NUMBERS = tuple(n.strip() for n in os.environ.get("SMS_REAL_NUMBERS", "").split(",") if n.strip())
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")  # used in setup and reset links
 
 # ---- second step for staff (auth plan A4)
@@ -256,12 +266,35 @@ DORMANT_DAYS = int(os.environ.get("DORMANT_DAYS", "90"))
 DORMANT_WARN_DAYS = int(os.environ.get("DORMANT_WARN_DAYS", "7"))
 # Ended sign-in sessions are kept this long (with the device and address), then deleted
 SESSION_LOG_DAYS = int(os.environ.get("SESSION_LOG_DAYS", "180"))
+
+# ---- government-style sign-in
+# Visible captcha on sign-in, SMS code requests, registration and password reset
+CAPTCHA_REQUIRED = os.environ.get("CAPTCHA_REQUIRED", "1") == "1"
+# Citizens complete the registration details (name, gender, address, PIN code, ward) before using the app
+CITIZEN_PROFILE_REQUIRED = os.environ.get("CITIZEN_PROFILE_REQUIRED", "1") == "1"
+# Staff with a registered mobile get a 6-digit sign-in code by SMS as their second step
+STAFF_SMS_OTP = os.environ.get("STAFF_SMS_OTP", "1") == "1"
+# Staff can also get their second-step code by email (free and real with Gmail SMTP, while SMS is demo only)
+STAFF_EMAIL_OTP = os.environ.get("STAFF_EMAIL_OTP", "1") == "1"
+# Optional Aadhaar verification through DigiLocker (empty = off). Endpoints: check DigiLocker's partner documentation.
+DIGILOCKER_CLIENT_ID = os.environ.get("DIGILOCKER_CLIENT_ID", "")
+DIGILOCKER_CLIENT_SECRET = os.environ.get("DIGILOCKER_CLIENT_SECRET", "")
+DIGILOCKER_REDIRECT_URI = os.environ.get("DIGILOCKER_REDIRECT_URI", "")
+DIGILOCKER_AUTHORIZE_URL = os.environ.get(
+    "DIGILOCKER_AUTHORIZE_URL", "https://digilocker.meripehchaan.gov.in/public/oauth2/1/authorize")
+DIGILOCKER_TOKEN_URL = os.environ.get(
+    "DIGILOCKER_TOKEN_URL", "https://digilocker.meripehchaan.gov.in/public/oauth2/1/token")
+DIGILOCKER_USER_URL = os.environ.get(
+    "DIGILOCKER_USER_URL", "https://digilocker.meripehchaan.gov.in/public/oauth2/1/user")
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "1") == "1"
+# Testing with a real mail server: only these addresses (or @domains), comma list, get real emails; the rest are
+# logged and sign-in codes are shown on screen. Empty = every address (production).
+EMAIL_REAL_ADDRESSES = tuple(a.strip() for a in os.environ.get("EMAIL_REAL_ADDRESSES", "").split(",") if a.strip())
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "CivicPulse <no-reply@civicpulse.local>")
 
 SPECTACULAR_SETTINGS = {

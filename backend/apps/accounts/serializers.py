@@ -15,7 +15,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "email", "name", "initials", "role", "phone", "department", "wards", "staff_code",
                   "language", "mustChangePassword", "mfaEnabled", "mfaSetupRequired", "phoneVerified",
-                  "privacyRequired", "privacyVersion", "mfaDueBy", "secondSteps"]
+                  "privacyRequired", "privacyVersion", "mfaDueBy", "secondSteps", "profileRequired"]
 
     mustChangePassword = serializers.BooleanField(source="must_change_password", read_only=True)
     mfaEnabled = serializers.BooleanField(source="totp_enabled", read_only=True)
@@ -36,6 +36,13 @@ class UserSerializer(serializers.ModelSerializer):
         return needs_mfa_setup(obj)
 
     mfaDueBy = serializers.SerializerMethodField()
+    profileRequired = serializers.SerializerMethodField()
+
+    def get_profileRequired(self, obj):
+        from .citizens import profile_required
+
+        return profile_required(obj)
+
     secondSteps = serializers.SerializerMethodField()
 
     def get_mfaDueBy(self, obj):

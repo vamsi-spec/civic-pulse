@@ -243,3 +243,15 @@ def test_without_four_eyes_one_admin_is_enough(world, make_user, login, settings
     add_passkey(login(boss), SoftAuthenticator())
     assert login(world["admin"]).post("/api/users/U905/reset-mfa/").status_code == 200
     assert not Passkey.objects.filter(user=boss).exists()
+
+
+def test_recovery_codes_survive_a_secret_key_rotation(make_user, settings):
+    """docs/runbooks/rotate-secrets.md: the old key stays in DJANGO_SECRET_KEY_FALLBACKS for 30 days."""
+    user = make_user("officer")
+    settings.SECRET_KEY = "old-key-" + "x" * 50
+    codes = sec.new_recovery_codes(user)
+    settings.SECRET_KEY, settings.SECRET_KEY_FALLBACKS = "new-key-" + "y" * 50, []
+    assert not sec.use_recovery_code(user, codes[0])  # without the fallback the printed codes would be dead
+    settings.SECRET_KEY_FALLBACKS = ["old-key-" + "x" * 50]
+    assert sec.use_recovery_code(user, codes[0])
+    assert not sec.use_recovery_code(user, codes[0])  # still once only

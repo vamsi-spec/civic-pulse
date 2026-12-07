@@ -1,6 +1,8 @@
 from django.urls import path
 
+from . import aadhaar as a
 from . import auth_views as v
+from . import citizens as c
 from . import factor_views as f
 from . import session_views as s
 
@@ -26,6 +28,15 @@ urlpatterns = [
     path("recovery-codes/", f.RecoveryCodesView.as_view(), name="recovery-codes"),
     path("login/passkey/options/", f.PasskeyLoginOptionsView.as_view(), name="login-passkey-options"),
     path("login/passkey/", f.PasskeyLoginView.as_view(), name="login-passkey"),
+    # government-style sign-in: captcha, SMS code to staff mobiles, citizen registration, DigiLocker
+    path("captcha/", v.CaptchaView.as_view(), name="captcha"),
+    path("login/sms/", v.StaffSmsCodeView.as_view(), name="login-sms"),
+    path("profile/", c.ProfileView.as_view(), name="profile"),
+    path("profile/email/", c.EmailCodeView.as_view(), name="profile-email"),
+    path("profile/email/verify/", c.EmailVerifyView.as_view(), name="profile-email-verify"),
+    path("aadhaar/", a.AadhaarView.as_view(), name="aadhaar"),
+    path("aadhaar/start/", a.AadhaarStartView.as_view(), name="aadhaar-start"),
+    path("aadhaar/callback/", a.AadhaarCallbackView.as_view(), name="aadhaar-callback"),
     path("logout/", v.LogoutView.as_view(), name="logout"),
     path("logout-all/", v.LogoutAllView.as_view(), name="logout-all"),
     path("otp/", v.OtpRequestView.as_view(), name="otp-request"),

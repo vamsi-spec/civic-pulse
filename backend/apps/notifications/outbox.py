@@ -173,6 +173,27 @@ def send_otp(phone, code, language="en"):
     return m
 
 
+def send_email_code(to, code, user=None, minutes=5):
+    """Send a sign-in code by email immediately (like send_otp). The outbox record hides the code."""
+    subject = "CivicPulse sign-in code"
+    text = (f"{code} is your CivicPulse sign-in code. It is valid for {minutes} minutes.\n\n"
+            "Do not share it with anyone. GVMC staff will never ask for it.\n"
+            "If you did not try to sign in, change your password and tell your administrator.\n\n— CivicPulse, GVMC")
+    now = clock.now()
+    m = Message(channel=Message.Channel.EMAIL, to=to, template="otp_email", subject=subject, user=user,
+                created_at=now, next_attempt_at=now, body=text.replace(code, "••••••"),
+                event_key=f"otp-email:{user.pk if user else to}:{now.timestamp()}"[:120])
+    try:
+        m.provider_ref = channels.send_email(to, subject, text)[:100]
+        m.status, m.sent_at, m.attempts = Message.Status.SENT, now, 1
+    except channels.SendError as exc:
+        m.status, m.attempts, m.last_error = Message.Status.FAILED, 1, str(exc)[:300]
+    m.save()
+    if m.status == Message.Status.FAILED:
+        raise RuntimeError(m.last_error)
+    return m
+
+
 # ---------------------------------------------------------------- staff daily digest (08:00)
 def daily_digest(now=None):
     """One email per staff member with yesterday's unread notifications (if any, and if they want it)."""

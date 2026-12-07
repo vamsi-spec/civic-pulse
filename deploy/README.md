@@ -40,9 +40,9 @@ docker compose -f docker-compose.prod.yml exec backend python manage.py import_m
 docker compose -f docker-compose.prod.yml exec backend python manage.py createsuperuser
 ```
 
-Sign in at `http://<your domain>` with that administrator. Staff created on the Users page get a one-time password
-shown once to the admin. Staff imported from `staff.csv` have no password yet: run
-`python manage.py changepassword <email>` for each (phase P2 replaces this with emailed setup links).
+Sign in at `http://<your domain>` with that administrator. Staff added on the Users & Roles page, or imported
+from `staff.csv`, get an emailed setup link (valid 72 hours) to choose their own password; the admin can send a new
+one with **Setup link**.
 
 ### A separate demo environment (synthetic data)
 
@@ -82,6 +82,10 @@ docker compose -f docker-compose.prod.yml logs web | grep civicpulse     # "HTTP
 ```
 
 ## 3. Day to day
+
+For anything beyond this table (deploying a release, rolling back, restoring, rotating secrets, handling an alert,
+adding a ward or department) follow the runbooks in [`docs/runbooks/`](../docs/runbooks/README.md).
+
 
 | Task | Command (add `-f docker-compose.prod.yml --env-file deploy/prod.env` after `docker compose`) |
 |---|---|

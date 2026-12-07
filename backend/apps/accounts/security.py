@@ -165,8 +165,66 @@ def register_success(user):
 
 
 # ---------------------------------------------------------------- second step (auth plan A4)
+def staff_sms_ok(user):
+    """Staff with a registered mobile get a sign-in code by SMS as their second step (government-portal style)."""
+    return bool(getattr(settings, "STAFF_SMS_OTP", True) and user.role != "citizen" and user.phone)
+
+
+def staff_email_ok(user):
+    """Staff can get the same sign-in code by email (STAFF_EMAIL_OTP)."""
+    return bool(getattr(settings, "STAFF_EMAIL_OTP", True) and user.role != "citizen" and user.email
+                and not user.email.endswith(".invalid"))
+
+
 def has_second_factor(user):
-    return bool(user.totp_enabled or user.passkeys.exists())
+    return bool(user.totp_enabled or user.passkeys.exists() or staff_sms_ok(user) or staff_email_ok(user))
+
+
+def methods(user):
+    """The second steps this account can use at sign-in, most phishing-resistant first."""
+    from .models import RecoveryCode
+
+    out = ["passkey"] if user.passkeys.exists() else []
+    if user.totp_enabled:
+        out.append("totp")
+    if staff_email_ok(user):
+        out.append("email")
+    if staff_sms_ok(user):
+        out.append("sms")
+    if RecoveryCode.objects.filter(user=user, used_at__isnull=True).exists():
+        out.append("recovery")
+    return out
+
+
+STAFF_SMS_TTL = timedelta(minutes=5)
+STAFF_SMS_ATTEMPTS = 3
+
+
+def staff_sms_code(user, ip=None):
+    """A new 6-digit code for a staff member's second step, sent by SMS or email (kept apart from citizen codes)."""
+    from .models import OneTimeCode
+
+    code = new_sms_code()
+    OneTimeCode.objects.filter(purpose=OneTimeCode.Purpose.SMS_LOGIN, user=user, phone="",
+                               used_at__isnull=True).update(used_at=timezone.now())
+    OneTimeCode.objects.create(purpose=OneTimeCode.Purpose.SMS_LOGIN, user=user, phone="", secret_hash=digest(code),
+                               expires_at=timezone.now() + STAFF_SMS_TTL, ip=ip)
+    return code
+
+
+def staff_sms_accept(user, code):
+    from .models import OneTimeCode
+
+    entry = OneTimeCode.objects.filter(purpose=OneTimeCode.Purpose.SMS_LOGIN, user=user, phone="",
+                                       used_at__isnull=True, expires_at__gt=timezone.now()).first()
+    if entry is None:
+        return False
+    entry.attempts += 1
+    ok = hmac.compare_digest(entry.secret_hash, digest(str(code or "").strip()))
+    if ok or entry.attempts >= STAFF_SMS_ATTEMPTS:
+        entry.used_at = timezone.now()
+    entry.save(update_fields=["attempts", "used_at"])
+    return ok
 
 
 def mfa_due_by(user):
@@ -190,10 +248,17 @@ def needs_mfa_setup(user):
     return due is not None and timezone.now() >= due
 
 
-def _recovery_hash(code):
-    key = hashlib.sha256(f"recovery:{settings.SECRET_KEY}".encode()).digest()
+def _recovery_hash(code, secret_key=None):
+    key = hashlib.sha256(f"recovery:{secret_key or settings.SECRET_KEY}".encode()).digest()
     clean = re.sub(r"[^0-9A-Z]", "", str(code or "").upper())
     return hmac.new(key, clean.encode(), hashlib.sha256).hexdigest()
+
+
+def _recovery_hashes(code):
+    """The code's hash under the current secret key and any old keys still accepted during a key rotation
+    (SECRET_KEY_FALLBACKS, docs/runbooks/rotate-secrets.md), so printed recovery codes keep working."""
+    keys = [settings.SECRET_KEY, *getattr(settings, "SECRET_KEY_FALLBACKS", [])]
+    return [_recovery_hash(code, k) for k in keys]
 
 
 RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # no 0/O, 1/I: easy to read from paper
@@ -216,7 +281,7 @@ def use_recovery_code(user, code):
     """True (once) for an unused recovery code of this user."""
     from .models import RecoveryCode
 
-    return bool(RecoveryCode.objects.filter(user=user, code_hash=_recovery_hash(code), used_at__isnull=True)
+    return bool(RecoveryCode.objects.filter(user=user, code_hash__in=_recovery_hashes(code), used_at__isnull=True)
                 .update(used_at=timezone.now()))
 
 
@@ -250,6 +315,11 @@ def citizen_email_for(phone):
 
 def mask_phone(phone):
     return f"{phone[:3]} ••••• {phone[-4:]}" if phone else ""
+
+
+def mask_email(email):
+    name, _, domain = str(email or "").partition("@")
+    return f"{name[:2]}•••@{domain}" if domain else ""
 
 
 # ---------------------------------------------------------------- outgoing messages

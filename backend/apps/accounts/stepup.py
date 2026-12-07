@@ -22,6 +22,11 @@ class ReauthRequired(APIException):
     status_code = status.HTTP_403_FORBIDDEN
     default_code = "reauth_required"
 
+    def __init__(self, data):
+        # keep the values as they are: DRF would turn every value (True, lists of numbers) into text
+        super().__init__()
+        self.detail = data
+
 
 def methods_for(user):
     if user.role == "citizen":
@@ -31,6 +36,10 @@ def methods_for(user):
         out.append("passkey")
     if user.totp_enabled:
         out.append("totp")
+    if sec.staff_email_ok(user):
+        out.append("email")
+    if sec.staff_sms_ok(user):
+        out.append("sms")
     return out
 
 

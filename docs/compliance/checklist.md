@@ -5,7 +5,7 @@ that proves it. Paths are relative to the project root. **Met** / **Partial** / 
 (needs a decision or a signature from GVMC, not code).
 
 Related: `docs/security/asvs-l2.md` (OWASP ASVS L2), `docs/security/incident-response.md` (CERT-In runbook),
-`docs/privacy/breach-response.md` (DPDP breach steps).
+`docs/privacy/breach-response.md` (DPDP breach steps), `docs/runbooks/` (operations runbooks, phase P8).
 
 ## 1. Digital Personal Data Protection Act 2023 and DPDP Rules 2025
 

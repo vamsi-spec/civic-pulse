@@ -14,8 +14,8 @@ export default function LanguageSwitch({ className = '' }) {
   }
   return (
     <button type="button" onClick={change} className={`btn-ghost px-2.5 py-1.5 text-sm ${className}`}
-      aria-label={other.code === 'te' ? 'Switch to Telugu' : 'Switch to English'} lang={other.code}>
-      <Languages className="h-4 w-4" />{other.label}
+      aria-label={`${other.label} – ${other.code === 'te' ? 'Switch to Telugu' : 'Switch to English'}`} lang={other.code}>
+      <Languages className="h-4 w-4" aria-hidden="true" />{other.label}
     </button>
   )
 }

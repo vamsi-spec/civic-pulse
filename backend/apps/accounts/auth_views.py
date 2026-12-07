@@ -22,7 +22,6 @@ from django.contrib.auth.password_validation import validate_password
 from django.core import signing
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
 from django.db import transaction
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -34,8 +33,9 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.core import clock, metrics
+from apps.notifications.channels import real_sms
 
-from . import abuse, notices, sessions
+from . import abuse, captcha, notices, sessions
 from . import security as sec
 from .authentication import CsrfProtectedMixin
 from .models import OneTimeCode, User, UserSession
@@ -56,6 +56,20 @@ def same_browser(request, entry):
 
 
 LINK_TTL = {OneTimeCode.Purpose.SETUP: timedelta(hours=72), OneTimeCode.Purpose.RESET: timedelta(hours=1)}
+
+
+def find_staff(identifier):
+    """A staff account by registered mobile number, employee ID (e.g. U024) or email. Citizens use SMS codes."""
+    ident = identifier.strip()
+    if not ident:
+        return None
+    if "@" in ident:  # any role: citizens made by SMS code have no password, so this needs no role filter
+        return User.objects.filter(email__iexact=ident).first()
+    staff = User.objects.exclude(role=User.Role.CITIZEN)
+    phone = sec.normalize_phone(ident)
+    if phone:
+        return staff.filter(phone=phone).first()
+    return staff.filter(staff_code__iexact=ident).first()
 
 
 def audit(request, user, action, details=""):
@@ -156,7 +170,9 @@ def issue_link(request, user, purpose):
             "If you did not expect this email, ignore it.\n\nCivicPulse")
     if not user.email.endswith(".invalid"):
         try:
-            send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email])
+            from apps.notifications.channels import send_email
+
+            send_email(user.email, subject, body)
         except Exception:  # noqa: BLE001 - mail problems must not break account creation; the link is returned
             log.exception("could not send %s email to user %s", purpose, user.pk)
     return link
@@ -178,13 +194,16 @@ class LoginView(CsrfProtectedMixin, APIView):
     @extend_schema(summary="Sign in with email and password. With two-step sign-in on, the answer asks for a code",
                    request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request):
-        email = str(request.data.get("email", "")).strip().lower()
+        # staff sign in with their registered mobile number, employee ID or email (government-portal style)
+        identifier = str(request.data.get("identifier", request.data.get("email", ""))).strip()
         password = str(request.data.get("password", ""))
         ip = client_ip(request) or "-"
+        captcha.check(request)
+        user = find_staff(identifier)
+        email = user.email if user else identifier.lower()  # failure counters follow the account, however named
         refused = abuse.check_login(email, ip, request.data.get("altcha"))  # auth plan A3: waits, check, blocks
         if refused:
             return Response(refused[1], status=refused[0])
-        user = User.objects.filter(email__iexact=email).first()
         if user and sec.is_locked(user):
             minutes = max(1, round((user.locked_until - timezone.now()).total_seconds() / 60))
             return Response({"detail": f"Too many failed attempts. Try again in {minutes} minute"
@@ -207,9 +226,9 @@ class LoginView(CsrfProtectedMixin, APIView):
             return Response({"detail": sec.ADMIN_NETWORK_MESSAGE, "code": "admin_network"}, status=403)
         if sec.has_second_factor(user):
             # failure counters are cleared only after the second step too: a stolen password must not reset them
-            methods = (["passkey"] if user.passkeys.exists() else []) + (["totp"] if user.totp_enabled else []) + \
-                (["recovery"] if sec.recovery_codes_left(user) else [])
-            return Response({"mfaRequired": True, "mfaTicket": sec.mfa_ticket(user), "methods": methods})
+            return Response({"mfaRequired": True, "mfaTicket": sec.mfa_ticket(user), "methods": sec.methods(user),
+                             "phone": sec.mask_phone(user.phone) if sec.staff_sms_ok(user) else None,
+                             "email": sec.mask_email(user.email) if sec.staff_email_ok(user) else None})
         abuse.login_ok(email, ip)
         audit(request, user, "Signed in")
         return signed_in(request, user, UserSession.Level.PASSWORD)
@@ -235,6 +254,18 @@ class MfaLoginView(CsrfProtectedMixin, APIView):
             return Response({"detail": "Too many failed attempts. Try again later.", "code": "locked"}, status=423)
         if str(request.data.get("recoveryCode", "")).strip():  # auth plan A4: lost phone
             return self.with_recovery_code(request, user, ip)
+        if str(request.data.get("smsCode", "")).strip():  # OTP sent to the registered mobile
+            if not sec.staff_sms_accept(user, request.data.get("smsCode")):
+                abuse.login_failed(user.email, ip, user, request)
+                audit(request, user, "Sign-in failed", "Wrong SMS code (the password was right)")
+                return Response({"detail": "That code is not right, or it has expired."}, status=400)
+            abuse.login_ok(user.email, ip)
+            sec.register_success(user)
+            if not user.phone_verified:
+                user.phone_verified = True
+                user.save(update_fields=["phone_verified"])
+            audit(request, user, "Signed in", "With SMS code to the registered mobile")
+            return signed_in(request, user, UserSession.Level.TWO_STEP)
         if not sec.totp_accept(user, request.data.get("code")):
             abuse.login_failed(user.email, ip, user, request)
             audit(request, user, "Sign-in failed", "Wrong two-step code (the password was right)")
@@ -264,6 +295,78 @@ class MfaLoginView(CsrfProtectedMixin, APIView):
         response = signed_in(request, user, UserSession.Level.TWO_STEP, recoveryCodeUsed=True, recoveryCodesLeft=left)
         sessions.end_all(user, "recovery code used", keep=request._request.cp_session)
         return response
+
+
+@extend_schema(tags=["auth"])
+class CaptchaView(APIView):
+    """A new captcha for the public forms (picture + text question)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "captcha"
+
+    @extend_schema(summary="A new captcha (image as a data URL, and a text question)", responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        return Response({**captcha.create(), "required": settings.CAPTCHA_REQUIRED},
+                        headers={"Cache-Control": "no-store"})
+
+
+@extend_schema(tags=["auth"])
+class StaffSmsCodeView(CsrfProtectedMixin, APIView):
+    """Second step of staff sign-in: send a 6-digit code to the registered mobile, or to the official email."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = "otp"
+
+    @extend_schema(summary="Send the sign-in code to my registered mobile or email (after the password step)",
+                   request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
+    def post(self, request):
+        user = sec.read_mfa_ticket(str(request.data.get("mfaTicket", "")))
+        if user is None:
+            return Response({"detail": "This sign-in has expired. Please enter your password again."}, status=400)
+        return send_staff_code(request, user, request.data.get("channel"))
+
+
+def send_staff_code(request, user, channel):
+    """Shared by sign-in and by confirming a sensitive action: a staff code by SMS (default) or email."""
+    from apps.notifications.channels import real_email_to
+    from apps.notifications.outbox import send_email_code, send_otp
+
+    by_email = channel == "email"
+    if by_email and not sec.staff_email_ok(user):
+        return Response({"detail": "No official email address is registered for this account."}, status=400)
+    if not by_email and not sec.staff_sms_ok(user):
+        return Response({"detail": "No mobile number is registered for this account. Ask your administrator."},
+                        status=400)
+    target = user.email if by_email else user.phone
+    ip = client_ip(request) or "-"
+    refused = abuse.check_otp(target, ip, request.data.get("altcha"))
+    if refused:
+        return Response(refused[1], status=refused[0])
+    code = sec.staff_sms_code(user, ip)
+    try:
+        if by_email:
+            send_email_code(user.email, code, user, minutes=int(sec.STAFF_SMS_TTL.total_seconds() // 60))
+        else:
+            send_otp(user.phone, code, user.language)
+    except RuntimeError as exc:
+        log.error("staff %s code not sent: %s", "email" if by_email else "SMS", exc)
+        return Response({"detail": ("Email could not be sent right now. " if by_email else
+                                    "Text messages are not available right now. ") +
+                         "Use another way to confirm, or try again later."}, status=503)
+    abuse.otp_sent(target, ip)
+    body = {"sent": True, "channel": "email" if by_email else "sms",
+            "expiresIn": int(sec.STAFF_SMS_TTL.total_seconds())}
+    if by_email:
+        body["email"] = sec.mask_email(user.email)
+        shown = not real_email_to(user.email)
+    else:
+        body["phone"] = sec.mask_phone(user.phone)
+        shown = not real_sms(user.phone)
+    if not is_production() and shown:
+        body["devCode"] = code  # development and demo only: the message did not really go out
+    return Response(body)
 
 
 @extend_schema(tags=["auth"])
@@ -327,6 +430,7 @@ class PasswordResetRequestView(CsrfProtectedMixin, APIView):
     @extend_schema(summary="Email a password reset link (the answer is the same whether or not the email exists)",
                    request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request):
+        captcha.check(request)
         email = str(request.data.get("email", "")).strip().lower()
         user = User.objects.filter(email__iexact=email, is_active=True).exclude(role=User.Role.CITIZEN).first()
         if user:
@@ -583,6 +687,7 @@ class OtpRequestView(CsrfProtectedMixin, APIView):
         if phone is None:
             return Response({"phone": ["Enter a 10-digit Indian mobile number."]}, status=400)
         ip = client_ip(request) or "-"
+        captcha.check(request)
         refused = abuse.check_otp(phone, ip, request.data.get("altcha"))  # auth plan A3: SMS abuse limits
         if refused:
             return Response(refused[1], status=refused[0])
@@ -607,8 +712,9 @@ class OtpRequestView(CsrfProtectedMixin, APIView):
             return Response({"detail": "Text messages are not available right now. Please try again later."},
                             status=503)
         abuse.otp_sent(phone, ip)
+        email_copy(phone, code)
         body = {"sent": True, "phone": sec.mask_phone(phone), "expiresIn": int(OTP_TTL.total_seconds())}
-        if not is_production() and settings.SMS_BACKEND == "console":
+        if not is_production() and not real_sms(phone):
             body["devCode"] = code  # development only: no SMS gateway yet, so show the code on screen
         response = Response(body)
         # auth plan A3: the code works only in the browser that asked for it (a code read out over the phone to a
@@ -617,6 +723,23 @@ class OtpRequestView(CsrfProtectedMixin, APIView):
                             max_age=int(OTP_TTL.total_seconds()), secure=settings.AUTH_COOKIE_SECURE, httponly=True,
                             samesite="Lax", path="/api/auth/")
         return response
+
+
+def email_copy(phone, code):
+    """Citizens who confirmed an email get the same sign-in code there too (free and real, unlike demo SMS).
+    The answer to the request does not say so, so it reveals nothing about the account."""
+    from .models import CitizenProfile
+
+    profile = CitizenProfile.objects.filter(user__phone=phone, user__role=User.Role.CITIZEN, user__is_active=True,
+                                            email_verified_at__isnull=False).select_related("user").first()
+    if profile is None or not profile.email:
+        return
+    try:
+        from apps.notifications.outbox import send_email_code
+
+        send_email_code(profile.email, code, profile.user, minutes=int(OTP_TTL.total_seconds() // 60))
+    except RuntimeError as exc:
+        log.warning("sign-in code email not sent: %s", exc)
 
 
 @extend_schema(tags=["auth"])
@@ -628,7 +751,17 @@ class OtpVerifyView(CsrfProtectedMixin, APIView):
     @extend_schema(summary="Sign in (or create a citizen account) with the SMS code", request=OpenApiTypes.OBJECT,
                    responses=OpenApiTypes.OBJECT)
     def post(self, request):
+        from . import citizens
+
         phone = sec.normalize_phone(request.data.get("phone"))
+        mode = request.data.get("mode")  # "register", "login", or absent (older apps: create when new)
+        details = None
+        if mode == "register":  # check the form before the code is used up
+            details, errors = citizens.validate(request.data.get("profile") or {})
+            if errors:
+                return Response({"profile": errors}, status=400)
+            if not request.data.get("acceptPrivacy"):
+                return Response({"detail": "Please read and accept the privacy notice to register."}, status=400)
         entry = OneTimeCode.objects.filter(purpose=OneTimeCode.Purpose.SMS_LOGIN, phone=phone or "-",
                                            used_at__isnull=True, expires_at__gt=timezone.now()).first()
         if entry is None:
@@ -653,6 +786,12 @@ class OtpVerifyView(CsrfProtectedMixin, APIView):
         entry.used_at = timezone.now()
         entry.save(update_fields=["attempts", "used_at"])
         user = User.objects.filter(role=User.Role.CITIZEN, phone=phone).first()
+        if mode == "register" and user is not None and not citizens.profile_required(user):
+            return Response({"detail": "This mobile number is already registered. Please sign in instead.",
+                             "code": "already_registered"}, status=409)
+        if mode == "login" and user is None:  # said only after the code proved the number is theirs
+            return Response({"detail": "There is no account for this mobile number yet. Please register first.",
+                             "code": "not_registered"}, status=404)
         created = user is None
         if created:
             user = User.objects.create_user(email=sec.citizen_email_for(phone), password=None, full_name="",
@@ -667,4 +806,8 @@ class OtpVerifyView(CsrfProtectedMixin, APIView):
             from apps.privacy.services import accept
 
             accept(request, user, str(request.data["acceptPrivacy"]))
-        return signed_in(request, user, UserSession.Level.SMS, isNew=created or not user.full_name)
+        if details is not None:
+            citizens.save(user, details)
+            audit(request, user, "Citizen registered", "Mobile number confirmed by SMS code")
+        return signed_in(request, user, UserSession.Level.SMS, isNew=created or not user.full_name,
+                         profileRequired=citizens.profile_required(user))

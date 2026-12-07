@@ -13,6 +13,7 @@ import YourDataCard from '../../components/privacy/YourDataCard'
 import PasskeysCard from '../../components/auth/PasskeysCard'
 import RecoveryCodesCard from '../../components/auth/RecoveryCodesCard'
 import DevicesCard from '../../components/auth/DevicesCard'
+import CitizenProfileCard from '../../components/auth/CitizenProfileCard'
 import { changeLanguage, useLang } from '../../i18n'
 
 // "Account & security": name and language, password, two-step sign-in, signing out everywhere.
@@ -25,7 +26,7 @@ export default function AccountSecurity() {
   const location = useLocation()
   const toast = useToast()
   const citizen = user.role === 'citizen'
-  const mustFinish = user.mustChangePassword || user.mfaSetupRequired || user.privacyRequired || (citizen && !user.name)
+  const mustFinish = user.mustChangePassword || user.mfaSetupRequired || user.privacyRequired || user.profileRequired || (citizen && !user.name)
 
   if (!isLive) {
     return (
@@ -38,7 +39,7 @@ export default function AccountSecurity() {
 
   const done = async () => {
     const u = await refreshUser()
-    if (u && !(u.mustChangePassword || u.mfaSetupRequired || u.privacyRequired || (u.role === 'citizen' && !u.name))) {
+    if (u && !(u.mustChangePassword || u.mfaSetupRequired || u.privacyRequired || u.profileRequired || (u.role === 'citizen' && !u.name))) {
       toast(t('Your account is ready'))
       navigate('/app/home', { replace: true })
     }
@@ -55,12 +56,13 @@ export default function AccountSecurity() {
             {user.mustChangePassword && <li>{t('Choose a new password.')}</li>}
             {user.mfaSetupRequired && <li>{t('Switch on two-step sign-in: it is required for your role.')}</li>}
             {user.privacyRequired && <li>{t('Read and accept the privacy notice.')}</li>}
+            {user.profileRequired && <li>{t('Complete your registration details (address, PIN code, ward).')}</li>}
           </ul>
         </div>
       )}
       <div className="grid gap-6 xl:grid-cols-2">
         {user.privacyRequired && <ConsentCard onDone={done} />}
-        <Profile user={user} onSaved={done} />
+        {citizen ? <CitizenProfileCard onSaved={done} /> : <Profile user={user} onSaved={done} />}
         {!citizen && <PasswordCard user={user} signedIn={signedIn} onDone={done} />}
         {!citizen && <PasskeysCard onChanged={done} />}
         {!citizen && <TwoStep user={user} onDone={done} />}

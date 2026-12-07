@@ -13,9 +13,18 @@ For the final review, with the backend running (live mode). The demo-mode versio
    `docker compose exec backend python manage.py seed_demo --reset` then
    `docker compose exec backend python manage.py run_job all` (takes 1–2 minutes)
 3. Start the website: in `civicpulse-frontend`, `npm run dev:live`. Or open the deployed HTTPS link.
-4. Open four browser profiles (or one normal and one private window per role), already signed in as
-   **demo.citizen**, **demo.officer**, **demo.field**, **demo.reviewer** (password `Demo@1234`), so switching roles
-   takes one click. Keep `http://localhost:8000/api/docs/` open in another tab.
+4. Open four browser profiles (or one normal and one private window per role) and sign each one in before the
+   talk, so switching roles takes one click. There are no role shortcuts on the sign-in page any more; it works
+   like a government portal:
+   - **Citizen** (tab *Citizens → Sign in*): mobile **98480 12345**, the captcha, then the 6-digit SMS code.
+   - **Staff** (tab *GVMC officials*): mobile number, employee ID or email (**demo.officer@civicpulse.in**,
+     **demo.field@…**, **demo.reviewer@…**), password `Demo@1234`, the captcha, then the SMS code sent to the
+     registered mobile.
+   - Without an SMS gateway (`SMS_BACKEND=console`) the code is shown on screen, so the demo needs no phone.
+     `seed_demo` prints every demo account with its mobile number and employee ID at the end.
+   - To show registration live, use a new number on *Citizens → Register*: name, gender, address, PIN code, ward,
+     the privacy consent, the captcha, then the SMS code.
+   Keep `http://localhost:8000/api/docs/` open in another tab.
 5. Have your phone with a photo of a pothole ready, or a picture on the laptop.
 
 Backup plan: if the backend fails, stop it and run `npm run dev` (demo mode). Every screen works the same on the

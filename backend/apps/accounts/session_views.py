@@ -22,10 +22,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core import metrics
+from apps.notifications.channels import real_sms
 
 from . import abuse, passkeys, sessions
 from . import security as sec
-from .auth_views import OTP_ATTEMPTS, OTP_TTL, audit, sign_out_everywhere
+from .auth_views import OTP_ATTEMPTS, OTP_TTL, audit, email_copy, send_staff_code, sign_out_everywhere
 from .models import OneTimeCode, User, UserSession
 from .permissions import IsAdmin
 from .stepup import methods_for, require_recent_sign_in
@@ -90,6 +91,8 @@ class ReauthView(APIView):
         if request.data.get("recoveryCode"):
             return None if sec.use_recovery_code(user, request.data["recoveryCode"]) else \
                 "That recovery code is not right, or it was already used."
+        if request.data.get("smsCode"):
+            return None if sec.staff_sms_accept(user, request.data["smsCode"]) else "That SMS code is not right."
         return None if sec.totp_accept(user, request.data.get("code")) else \
             "Also confirm with your passkey or the code from your authenticator app."
 
@@ -114,7 +117,7 @@ class ReauthView(APIView):
 class ReauthOptionsView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(summary="Start confirming: passkey options, or send an SMS code (citizens)",
+    @extend_schema(summary="Start confirming: passkey options, or send a code (SMS, or email for staff)",
                    request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         user = request.user
@@ -123,9 +126,11 @@ class ReauthOptionsView(APIView):
                 return Response(passkeys.authentication_options(user))
             except passkeys.PasskeyError as exc:
                 return Response({"detail": str(exc)}, status=400)
-        if user.role != User.Role.CITIZEN or not user.phone:
-            return Response({"detail": "Use your password and second step."}, status=400)
         ip = client_ip(request) or "-"
+        if user.role != User.Role.CITIZEN:  # staff: a code to the registered mobile or the official email
+            return send_staff_code(request, user, request.data.get("method"))
+        if not user.phone:
+            return Response({"detail": "No mobile number on this account."}, status=400)
         refused = abuse.check_otp(user.phone, ip, request.data.get("altcha"))
         if refused:
             return Response(refused[1], status=refused[0])
@@ -142,8 +147,9 @@ class ReauthOptionsView(APIView):
             return Response({"detail": "Text messages are not available right now. Please try again later."},
                             status=503)
         abuse.otp_sent(user.phone, ip)
+        email_copy(user.phone, code)
         body = {"sent": True, "phone": sec.mask_phone(user.phone)}
-        if not is_production() and settings.SMS_BACKEND == "console":
+        if not is_production() and not real_sms(user.phone):
             body["devCode"] = code
         return Response(body)
 
